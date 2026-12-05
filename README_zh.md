@@ -33,7 +33,7 @@ CherryECAT 是一个小而美的、高实时性、低抖动的 EtherCAT 主机�
 - 支持 Slave 寄存器读写
 - 支持多主站
 - 支持 PDO 单域和多域通信（单域：所有 slaves 共享一个 LRW datagram，多域：每个 slave 拥有一个 LRW datagram）
-- **最小 PDO cyclic time < 40 us (实际数值受主站硬件和从站硬件影响)**
+- **PDO 周期 >= 125us**
 - **DC 抖动 ~ 3us (实际数值受主站硬件和从站硬件影响)**
 - **支持多周期（每个从站可以使用不同的成比例的周期）**
 - **支持备份冗余(TODO)**

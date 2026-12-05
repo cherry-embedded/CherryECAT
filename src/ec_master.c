@@ -476,7 +476,7 @@ int ec_master_start(ec_master_t *master, ec_master_config_t *config)
         goto out;
     }
 
-    EC_ASSERT_MSG(config->cycle_time >= (40 * 1000), "Cycle time %u ns is too small. Minimum is 40000 ns.\n", config->cycle_time);
+    EC_ASSERT_MSG(config->cycle_time >= (125 * 1000), "Cycle time %u ns is too small. Minimum is 125000 ns.\n", config->cycle_time);
     EC_ASSERT_MSG((int64_t)config->shift_time >= -(int64_t)config->cycle_time &&
                       (int64_t)config->shift_time <= config->cycle_time,
                   "Shift time %d ns is outside +/- cycle time %u ns.\n", config->shift_time, config->cycle_time);
@@ -781,7 +781,7 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
             timer_period_ns = UINT32_MAX;
         }
         ec_htimer_update((uint32_t)timer_period_ns);
-    } else if (master->dc_sync_with_dc_ref_enable && !master->dc_sync0_valid) {
+    } else {
         ec_htimer_update(master->cycle_time);
     }
 

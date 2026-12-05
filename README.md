@@ -33,7 +33,7 @@ CherryECAT is a tiny and beautiful, high real-time and low-jitter EtherCAT maste
 - Support Slave register access
 - Support multi master
 - Support PDO transfer with single domain or multi domain（single domain：all slaves share one LRW datagram，multi domain：each slave has one LRW datagram）
-- **Minimum PDO cyclic time < 40 us (depends on master and slave hardware)**
+- **PDO cyclic time >= 125us**
 - **DC jitter ~ 3us (depends on master and slave hardware)**
 - **Support multi cyclic time(every slave can use different proportional cyclic time)**
 - **Support backup redundancy(TODO)**
