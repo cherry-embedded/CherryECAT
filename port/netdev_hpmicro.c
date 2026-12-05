@@ -350,65 +350,120 @@ uint16_t ec_mdio_low_level_read(struct chry_phy_device *phydev, uint16_t phy_add
 #endif
 }
 
-#include "hpm_gptmr_drv.h"
+#include "hpm_ptpc_drv.h"
 
-#define EC_HTIMER          BOARD_GPTMR
-#define EC_HTIMER_CH       BOARD_GPTMR_CHANNEL
-#define EC_HTIMER_IRQ      BOARD_GPTMR_IRQ
-#define EC_HTIMER_CLK_NAME BOARD_GPTMR_CLK_NAME
+#define EC_PTPC              HPM_PTPC
+#define EC_PTPC_INDEX        PTPC_PTPC_0
+#define EC_PTPC_IRQ          IRQn_PTPC
+#define EC_PTPC_COMPARE_MASK PTPC_EVENT_COMPARE0_MASK
 
 static ec_htimer_cb g_ec_htimer_cb = NULL;
 static void *g_ec_htimer_arg = NULL;
-static double g_timer_tick_ns;
+static volatile uint64_t g_ec_htimer_target_ns;
+static volatile uint32_t g_ec_ptpc_step_ns;
+
+#ifndef CONFIG_EC_TIMESTAMP_CUSTOM
+#error "HPMicro PTPC timer requires CONFIG_EC_TIMESTAMP_CUSTOM"
+#endif
+
+void ec_timestamp_init(void)
+{
+    ptpc_config_t config = { 0 };
+    uint32_t frequency;
+    hpm_stat_t ret;
+
+    clock_add_to_group(clock_ptpc, BOARD_RUNNING_CORE & 0x1);
+    frequency = clock_get_frequency(clock_ptpc);
+    EC_ASSERT_MSG(frequency && (1000000000UL % frequency == 0),
+                  "PTPC clock must have an integer nanosecond period\n");
+    g_ec_ptpc_step_ns = 1000000000UL / frequency;
+
+    ptpc_get_default_config(EC_PTPC, &config);
+    config.src_frequency = frequency;
+    config.ns_rollover_mode = ptpc_ns_counter_rollover_digital;
+    config.coarse_increment = false;
+    config.capture_keep = false;
+    ptpc_irq_disable(EC_PTPC, EC_PTPC_COMPARE_MASK);
+    ptpc_clear_irq_status(EC_PTPC, EC_PTPC_COMPARE_MASK);
+    ret = ptpc_init(EC_PTPC, EC_PTPC_INDEX, &config);
+    EC_ASSERT_MSG(ret == status_success, "PTPC init failed\n");
+    ptpc_init_timer(EC_PTPC, EC_PTPC_INDEX);
+}
+
+EC_FAST_CODE_SECTION uint64_t ec_timestamp_get_time_ns(void)
+{
+    uint32_t sec_before, sec_after, ns;
+
+    do {
+        sec_before = ptpc_get_timestamp_second(EC_PTPC, EC_PTPC_INDEX);
+        ns = ptpc_get_timestamp_ns(EC_PTPC, EC_PTPC_INDEX);
+        sec_after = ptpc_get_timestamp_second(EC_PTPC, EC_PTPC_INDEX);
+    } while (sec_before != sec_after);
+
+    return (uint64_t)sec_before * 1000000000ULL + ns;
+}
+
+EC_FAST_CODE_SECTION void ec_timestamp_set_alarm_time(uint64_t timestamp_ns)
+{
+    ptpc_config_compare(EC_PTPC, EC_PTPC_INDEX,
+                        (uint32_t)(timestamp_ns / 1000000000ULL),
+                        (uint32_t)(timestamp_ns % 1000000000ULL));
+}
 
 void ec_htimer_isr(void)
 {
-    if (gptmr_check_status(EC_HTIMER, GPTMR_CH_RLD_STAT_MASK(EC_HTIMER_CH))) {
-        gptmr_clear_status(EC_HTIMER, GPTMR_CH_RLD_STAT_MASK(EC_HTIMER_CH));
-        g_ec_htimer_cb(g_ec_htimer_arg);
+    if (!(ptpc_get_irq_status(EC_PTPC) & EC_PTPC_COMPARE_MASK)) {
+        return;
     }
+    ptpc_clear_irq_status(EC_PTPC, EC_PTPC_COMPARE_MASK);
+
+    g_ec_htimer_cb(g_ec_htimer_arg);
 }
-SDK_DECLARE_EXT_ISR_M(EC_HTIMER_IRQ, ec_htimer_isr);
+SDK_DECLARE_EXT_ISR_M(EC_PTPC_IRQ, ec_htimer_isr);
+
+static uint64_t ec_htimer_get_start_time_ns(uint64_t now_ns)
+{
+    uint64_t milliseconds = now_ns / 1000000ULL;
+
+    if (now_ns % 1000000ULL >= 500000ULL) {
+        milliseconds++;
+    }
+    return (milliseconds + 1) * 1000000ULL;
+}
 
 void ec_htimer_start(uint32_t us, ec_htimer_cb cb, void *arg)
 {
-    uint32_t gptmr_freq;
-    gptmr_channel_config_t config;
+    (void)us;
 
+    intc_m_disable_irq(EC_PTPC_IRQ);
+    ptpc_irq_disable(EC_PTPC, EC_PTPC_COMPARE_MASK);
     g_ec_htimer_cb = cb;
     g_ec_htimer_arg = arg;
 
-    gptmr_channel_get_default_config(EC_HTIMER, &config);
+    g_ec_htimer_target_ns = ec_htimer_get_start_time_ns(ec_timestamp_get_time_ns());
+    ec_timestamp_set_alarm_time(g_ec_htimer_target_ns);
 
-    clock_add_to_group(EC_HTIMER_CLK_NAME, 0);
-    gptmr_freq = clock_get_frequency(EC_HTIMER_CLK_NAME);
-    g_timer_tick_ns = 1000000000.0 / gptmr_freq;
-
-    config.reload = (uint64_t)gptmr_freq * us / 1000000;
-    gptmr_stop_counter(EC_HTIMER, EC_HTIMER_CH);
-    gptmr_channel_config(EC_HTIMER, EC_HTIMER_CH, &config, false);
-    gptmr_enable_irq(EC_HTIMER, GPTMR_CH_RLD_IRQ_MASK(EC_HTIMER_CH));
-    intc_m_enable_irq_with_priority(EC_HTIMER_IRQ, 10);
-    gptmr_channel_reset_count(EC_HTIMER, EC_HTIMER_CH);
-    gptmr_start_counter(EC_HTIMER, EC_HTIMER_CH);
+    ptpc_clear_irq_status(EC_PTPC, EC_PTPC_COMPARE_MASK);
+    ptpc_irq_enable(EC_PTPC, EC_PTPC_COMPARE_MASK);
+    intc_m_enable_irq_with_priority(EC_PTPC_IRQ, 10);
 }
 
 void ec_htimer_stop(void)
 {
-    gptmr_stop_counter(EC_HTIMER, EC_HTIMER_CH);
-    gptmr_disable_irq(EC_HTIMER, GPTMR_CH_RLD_IRQ_MASK(EC_HTIMER_CH));
-    intc_m_disable_irq(EC_HTIMER_IRQ);
+    intc_m_disable_irq(EC_PTPC_IRQ);
+    ptpc_irq_disable(EC_PTPC, EC_PTPC_COMPARE_MASK);
+    ptpc_clear_irq_status(EC_PTPC, EC_PTPC_COMPARE_MASK);
 }
 
 EC_FAST_CODE_SECTION void ec_htimer_update(uint32_t ns)
 {
-    uint32_t ticks = ns / g_timer_tick_ns + 0.5;
-    gptmr_channel_config_update_reload(EC_HTIMER, EC_HTIMER_CH, ticks);
-}
+    uint64_t period_ns = ns;
+    uint32_t remainder = ns % g_ec_ptpc_step_ns;
 
-#ifndef CONFIG_EC_TIMESTAMP_CUSTOM
-uint32_t ec_get_cpu_frequency(void)
-{
-    return clock_get_frequency(clock_cpu0);
+    if (remainder) {
+        period_ns += g_ec_ptpc_step_ns - remainder;
+    }
+
+    g_ec_htimer_target_ns += period_ns;
+    ec_timestamp_set_alarm_time(g_ec_htimer_target_ns);
 }
-#endif
