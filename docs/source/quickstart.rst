@@ -149,7 +149,7 @@ HPMicro CIA402 电机示例
 
 HPMicro demo 的 ``ec_pdo_callback`` 里面负责 CIA402 的运行和停止，以及速度，位置更新。
 
-在使用 CSV / CSP 时，需要在 preop 模式下设置 ``0x6060`` 工作模式，8 表示 CSV，9 表示 CSP。使用 ``coe_write`` 写入。完成命令如下：
+在使用 CSV / CSP 时，需要在 preop 模式下设置 ``0x6060`` 工作模式，8 表示 CSP，9 表示 CSV。使用 ``coe_write`` 写入。完成命令如下：
 
 CSV 示例（``0x6060 = 9``，``ethercat start`` 的模式参数为 2）：
 
