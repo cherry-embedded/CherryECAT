@@ -11,22 +11,37 @@
 #include "ec_master.h"
 #include "hpm_sdk_version.h"
 
-#if defined(RGMII) && RGMII
-#define HPM_ENET_RGMII 1
+#ifndef BOARD_ENET_RMII_INT_REF_CLK
+#define BOARD_ENET_RMII_INT_REF_CLK true
 #endif
 
-#if defined(RMII) && RMII
-#define HPM_ENET_RMII 1
+#if !CONFIG_HPM_ENET0 && !CONFIG_HPM_ENET1
+#error "Enable at least one ENET port"
+#endif
+#if CONFIG_HPM_ENET1 && !defined(HPM_ENET1)
+#error "ENET1 is unavailable on this SoC"
+#endif
+#if (CONFIG_HPM_ENET0 && CONFIG_HPM_ENET0_INTF_TYPE != 0 && CONFIG_HPM_ENET0_INTF_TYPE != 1) || \
+    (CONFIG_HPM_ENET1 && CONFIG_HPM_ENET1_INTF_TYPE != 0 && CONFIG_HPM_ENET1_INTF_TYPE != 1)
+#error "ENET interface type must be 0 (RMII) or 1 (RGMII)"
 #endif
 
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-#define BOARD_NETDEV_COUNT 2 // only support hpm6750
-#else
-#define BOARD_NETDEV_COUNT 1
+static const struct {
+    ENET_Type *base;
+    enet_inf_type_t intf;
+} enet_ports[] = {
+#if CONFIG_HPM_ENET0
+    { HPM_ENET0, CONFIG_HPM_ENET0_INTF_TYPE ? enet_inf_rgmii : enet_inf_rmii },
 #endif
+#if CONFIG_HPM_ENET1
+    { HPM_ENET1, CONFIG_HPM_ENET1_INTF_TYPE ? enet_inf_rgmii : enet_inf_rmii },
+#endif
+};
 
-#if !defined(HPM_ENET_RGMII) && !defined(HPM_ENET_RMII)
-#error "Please select RGMII or RMII"
+#define BOARD_NETDEV_COUNT (CONFIG_HPM_ENET0 + CONFIG_HPM_ENET1)
+
+#if BOARD_NETDEV_COUNT != CONFIG_EC_MAX_NETDEVS
+#error "BOARD_NETDEV_COUNT must be equal to CONFIG_EC_MAX_NETDEVS"
 #endif
 
 #define MAC_ADDR0 0x00
@@ -60,19 +75,19 @@ ec_netdev_t g_netdev[BOARD_NETDEV_COUNT];
 
 ATTR_WEAK void enet_get_mac_address(uint8_t *mac)
 {
-    bool invalid = true;
+    bool valid = false;
 
     uint32_t uuid[(ETH_ALEN + (ETH_ALEN - 1)) / sizeof(uint32_t)];
 
     for (int i = 0; i < ARRAY_SIZE(uuid); i++) {
         uuid[i] = otp_read_from_shadow(OTP_SOC_UUID_IDX + i);
         if (uuid[i] != 0xFFFFFFFFUL && uuid[i] != 0) {
-            invalid = false;
+            valid = true;
         }
     }
 
-    if (invalid == true) {
-        ec_memcpy(mac, &uuid, ETH_ALEN);
+    if (valid) {
+        ec_memcpy(mac, uuid, ETH_ALEN);
     } else {
         mac[0] = MAC_ADDR0;
         mac[1] = MAC_ADDR1;
@@ -88,19 +103,8 @@ hpm_stat_t enet_init(uint8_t idx)
     enet_int_config_t int_config = { .int_enable = 0, .int_mask = 0 };
     enet_mac_config_t enet_config;
     enet_tx_control_config_t enet_tx_control_config;
-    enet_inf_type_t intf;
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (idx == 0) ? HPM_ENET0 : HPM_ENET1;
-    intf = (idx == 0) ? enet_inf_rgmii : enet_inf_rmii;
-#else
-    ptr = HPM_ENET0;
-#if defined(HPM_ENET_RGMII)
-    intf = enet_inf_rgmii;
-#elif defined(HPM_ENET_RMII)
-    intf = enet_inf_rmii;
-#endif
-#endif
+    ENET_Type *ptr = enet_ports[idx].base;
+    enet_inf_type_t intf = enet_ports[idx].intf;
 
     /* Initialize td, rd and the corresponding buffers */
     memset((uint8_t *)dma_tx_desc_tab[idx], 0x00, sizeof(dma_tx_desc_tab[idx]));
@@ -125,8 +129,10 @@ hpm_stat_t enet_init(uint8_t idx)
     /* Set the control config for tx descriptor */
     ec_memcpy(&desc[idx].tx_control_config, &enet_tx_control_config, sizeof(enet_tx_control_config_t));
 
-    /* Get MAC address */
+    /* Derive a locally administered unicast address for each ENET port. */
     enet_get_mac_address(mac[idx]);
+    mac[idx][0] = (mac[idx][0] & 0xfeU) | 0x02U;
+    mac[idx][5] = (mac[idx][5] & 0xfeU) | idx;
 
     /* Set MAC0 address */
     enet_config.mac_addr_high[0] = mac[idx][5] << 8 | mac[idx][4];
@@ -149,17 +155,12 @@ hpm_stat_t enet_init(uint8_t idx)
 
 ec_netdev_t *ec_netdev_low_level_init(uint8_t netdev_index)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (netdev_index == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
-
     if (netdev_index >= BOARD_NETDEV_COUNT) {
         EC_LOG_ERR("Invalid netdev index: %d\n", netdev_index);
         return NULL;
     }
+
+    ENET_Type *ptr = enet_ports[netdev_index].base;
 
     /* Initialize GPIOs */
     board_init_enet_pins(ptr);
@@ -167,21 +168,18 @@ ec_netdev_t *ec_netdev_low_level_init(uint8_t netdev_index)
     /* Reset an enet PHY */
     board_reset_enet_phy(ptr);
 
-#if defined(HPM_ENET_RGMII) && !defined(HPM_ENET_RMII)
-    /* Set RGMII clock delay */
-    board_init_enet_rgmii_clock_delay(ptr);
-#elif !defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    /* Set RMII reference clock */
-    board_init_enet_rmii_reference_clock(ptr, BOARD_ENET_RMII_INT_REF_CLK);
-    EC_LOG_DBG("Reference Clock: %s\n", BOARD_ENET_RMII_INT_REF_CLK ? "Internal Clock" : "External Clock");
-#else
-    if (ptr == HPM_ENET0) {
-        /* Set RGMII clock delay */
+#if (CONFIG_HPM_ENET0 && CONFIG_HPM_ENET0_INTF_TYPE) || (CONFIG_HPM_ENET1 && CONFIG_HPM_ENET1_INTF_TYPE)
+    if (enet_ports[netdev_index].intf == enet_inf_rgmii) {
         board_init_enet_rgmii_clock_delay(ptr);
-    } else {
-        /* Set RMII reference clock */
-        board_init_enet_rmii_reference_clock(ptr, BOARD_ENET_RMII_INT_REF_CLK);
-        EC_LOG_DBG("Reference Clock: %s\n", BOARD_ENET_RMII_INT_REF_CLK ? "Internal Clock" : "External Clock");
+    }
+#endif
+#if (CONFIG_HPM_ENET0 && !CONFIG_HPM_ENET0_INTF_TYPE) || (CONFIG_HPM_ENET1 && !CONFIG_HPM_ENET1_INTF_TYPE)
+    if (enet_ports[netdev_index].intf == enet_inf_rmii) {
+        /* board.h describes REF_CLK from the PHY side. PHY input means the MAC supplies it. */
+        enum { enet_phy_rmii_refclk_dir_out = false, enet_phy_rmii_refclk_dir_in = true };
+        const bool internal = BOARD_ENET_RMII_INT_REF_CLK;
+        board_init_enet_rmii_reference_clock(ptr, internal);
+        EC_LOG_DBG("Reference Clock: %s\n", internal ? "Internal Clock" : "External Clock");
     }
 #endif
 
@@ -210,12 +208,7 @@ ec_netdev_t *ec_netdev_low_level_init(uint8_t netdev_index)
 
 void ec_netdev_low_level_link_up(ec_netdev_t *netdev, struct chry_phy_status *status)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (netdev->index == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[netdev->index].base;
 
     enet_line_speed_t line_speed = enet_line_speed_10mbps;
 
@@ -255,12 +248,7 @@ EC_FAST_CODE_SECTION uint8_t *ec_netdev_low_level_get_txbuf(ec_netdev_t *netdev)
 
 EC_FAST_CODE_SECTION int ec_netdev_low_level_output(ec_netdev_t *netdev, uint32_t size)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (netdev->index == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[netdev->index].base;
 
     __IO enet_tx_desc_t *dma_tx_desc;
 
@@ -277,12 +265,7 @@ EC_FAST_CODE_SECTION int ec_netdev_low_level_output(ec_netdev_t *netdev, uint32_
 
 EC_FAST_CODE_SECTION int ec_netdev_low_level_get_rxbuf(ec_netdev_t *netdev, uint8_t **buffer, uint32_t *size)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (netdev->index == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[netdev->index].base;
 
     enet_frame_t frame = { 0 };
     /* Check and get a received frame */
@@ -301,12 +284,7 @@ EC_FAST_CODE_SECTION int ec_netdev_low_level_get_rxbuf(ec_netdev_t *netdev, uint
 
 EC_FAST_CODE_SECTION void ec_netdev_low_level_release_rxbuf(ec_netdev_t *netdev)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (netdev->index == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[netdev->index].base;
 
     /* Release the current RX buffer back to DMA */
     if (desc[netdev->index].rx_frame_info.seg_count > 0) {
@@ -322,24 +300,14 @@ EC_FAST_CODE_SECTION void ec_netdev_low_level_release_rxbuf(ec_netdev_t *netdev)
 
 void ec_mdio_low_level_write(struct chry_phy_device *phydev, uint16_t phy_addr, uint16_t regnum, uint16_t val)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (phydev->phy_port == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[phydev->phy_port].base;
 
     enet_write_phy(ptr, phy_addr, regnum, val);
 }
 
 uint16_t ec_mdio_low_level_read(struct chry_phy_device *phydev, uint16_t phy_addr, uint16_t regnum)
 {
-    ENET_Type *ptr;
-#if defined(HPM_ENET_RGMII) && defined(HPM_ENET_RMII)
-    ptr = (phydev->phy_port == 0) ? HPM_ENET0 : HPM_ENET1;
-#else
-    ptr = HPM_ENET0;
-#endif
+    ENET_Type *ptr = enet_ports[phydev->phy_port].base;
 
 #if SDK_VERSION_NUMBER < 0x10C00
     return enet_read_phy(ptr, phy_addr, regnum);

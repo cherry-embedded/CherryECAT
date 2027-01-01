@@ -6,6 +6,8 @@
 #ifndef EC_CONFIG_H
 #define EC_CONFIG_H
 
+#include "hpm_soc.h"
+
 #define CONFIG_EC_PRINTF(...) printf(__VA_ARGS__)
 
 #ifndef CONFIG_EC_DBG_LEVEL
@@ -25,10 +27,6 @@
 #define CONFIG_EC_CMD_ENABLE
 #define CONFIG_EC_TIMESTAMP_CUSTOM
 // #define CONFIG_EC_PHY_CUSTOM
-
-#ifndef CONFIG_EC_MAX_NETDEVS
-#define CONFIG_EC_MAX_NETDEVS 1
-#endif
 
 /* Smaller values mean higher priority: NONPERIOD < SCAN < MAILBOX. */
 #ifndef CONFIG_EC_NONPERIOD_PRIO
@@ -98,5 +96,13 @@
 // #define CONFIG_EC_FOE
 
 // #define CONFIG_EC_EOE
+
+#define CONFIG_HPM_ENET0 1
+#define CONFIG_HPM_ENET1 0
+/* Interface type: 0 = RMII, 1 = RGMII. */
+#define CONFIG_HPM_ENET0_INTF_TYPE 1
+#define CONFIG_HPM_ENET1_INTF_TYPE 0
+
+#define CONFIG_EC_MAX_NETDEVS (CONFIG_HPM_ENET0 + CONFIG_HPM_ENET1)
 
 #endif
