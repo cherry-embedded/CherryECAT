@@ -36,7 +36,7 @@ CherryECAT is a tiny and beautiful, high real-time and low-jitter EtherCAT maste
 - **PDO cyclic time >= 125us**
 - **DC jitter ~ 3us (depends on master and slave hardware)**
 - **Support multi cyclic time(every slave can use different proportional cyclic time)**
-- **Support backup redundancy(TODO)**
+- **Support backup redundancy**
 - Support ethercat cmd with shell, ref to IgH
 
 The pic shows dc jitter ~ 3us (hpm6800evk with flash_xip):
@@ -71,6 +71,7 @@ The pic shows dc jitter ~ 3us (hpm6800evk with flash_xip):
 ![ethercat](docs/assets/ethercat9.png)
 ![ethercat](docs/assets/ethercat10.png)
 ![ethercat](docs/assets/ethercat11.png)
+![ethercat](docs/assets/ethercat12.png)
 
 ## Tool
 

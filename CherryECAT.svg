@@ -1,83 +1,97 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="811" height="681" viewBox="-1 -1 682 572" role="img" style="background-color: rgb(47, 47, 54);">
-<title>CherryECAT 架构</title>
-<desc>CherryECAT 整体外框，自上而下为 Application、CoE/FoE/EoE 与 PDO、mailbox thread 与 scan thread、nonperiod thread 与 period timer、netdev、各平台 port。方框为空心，仅描边着色。</desc>
-<style>
-.h{font-family:'Noto Sans CJK SC','Microsoft YaHei','PingFang SC',sans-serif;font-size:15px;font-weight:500}
-.s{font-family:'Noto Sans CJK SC','Microsoft YaHei','PingFang SC',sans-serif;font-size:14px}
-.tt{font-family:'Noto Sans CJK SC','Microsoft YaHei','PingFang SC',sans-serif;font-size:20px;font-weight:500}
-</style>
-<defs>
-<marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-<path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-</marker>
-</defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="812" height="746" viewBox="0 0 812 746" role="img" aria-labelledby="title desc">
+  <title id="title">CherryECAT</title>
+  <desc id="desc">CoE, FoE and EoE share the mailbox thread. The scan thread discovers slaves, reads SII, checks topology, manages slave states and calculates DC delays. Mailbox and scan requests share a datagram queue. The nonperiod thread handles I/O while idle. Once cyclic communication starts, the period timer handles all I/O, including PDO and DC. Cable redundancy uses MAIN and BACKUP network devices.</desc>
+  <style>
+    text { font: 17px 'DejaVu Sans', Arial, sans-serif; text-anchor: middle; fill: #f7f7fb; stroke: none }
+    .brand { font-size: 29px; font-weight: bold }
+    .links { fill: none; stroke: #a1a1ad; stroke-width: 1.5 }
+    .boxes { fill: none; stroke-width: 1.6 }
+    .protocol text { font-weight: bold }
+    .ports text { font-size: 16px }
+    .platform text { font-size: 16px; fill: #dedee6 }
+  </style>
 
-<rect x="-1" y="-1" width="682" height="572" fill="#2F2F36"/>
-<rect x="0" y="0" width="680" height="570" fill="none" stroke="#FF3333" stroke-width="1.2"/>
-<rect x="0" y="0" width="680" height="52" fill="#C43F3F"/>
-<text class="tt" x="340" y="26" fill="#FFFFFF" text-anchor="middle" dominant-baseline="central">CherryECAT</text>
+  <rect width="812" height="746" fill="#2f2f36"/>
+  <rect x="1" y="1" width="810" height="744" stroke="#cc4448" stroke-width="2" fill="none"/>
+  <rect width="812" height="76" fill="#c43f3f"/>
+  <text class="brand" x="406" y="49">CherryECAT</text>
 
-<rect x="40" y="78" width="600" height="48" fill="#2F2F36" stroke="#C43F3F" stroke-width="1.5"/>
-<text class="h" x="340" y="102" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">Application</text>
+  <g class="links">
+    <path d="M82 136v22 M172 136v22 M262 136v22 M464 136v22 M464 202v22 M620 136v22 M726 136v22"/>
+    <path d="M82 202v11h180v-11 M172 202v11 M204 213v11"/>
+    <path d="M339 136v22 M339 202v11h-77" stroke-dasharray="3 3"/>
+    <path d="M204 268v11h260v-11 M294 279v11"/>
+    <path d="M620 202v11h106v-11 M673 213v143"/>
+    <path d="M220 334v22 M466 334v22 M220 400v22 M592 400v22 M406 466v22"/>
+    <path d="M220 534v22 M592 534v22" stroke="#f4ad5e"/>
+    <path d="M220 600v20h372v-20 M406 620v20"/>
+  </g>
 
-<path d="M340 126 V140 M100 140 L574 140" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<line x1="100" y1="140" x2="100" y2="158" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="232" y1="140" x2="232" y2="158" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="364" y1="140" x2="364" y2="158" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="466" y1="140" x2="466" y2="158" stroke="#8C8C8C" stroke-width="1" stroke-dasharray="2 2"/>
-<line x1="574" y1="140" x2="574" y2="158" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
+  <g class="boxes">
+    <rect x="42" y="94" width="728" height="42" stroke="#e66065"/>
+    <text x="406" y="121">Application</text>
 
-<rect x="40" y="158" width="120" height="48" fill="#2F2F36" stroke="#D4537E" stroke-width="1.5"/>
-<text class="h" x="100" y="182" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">CoE</text>
-<rect x="172" y="158" width="120" height="48" fill="#2F2F36" stroke="#D4537E" stroke-width="1.5"/>
-<text class="h" x="232" y="182" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">FoE</text>
-<rect x="304" y="158" width="120" height="48" fill="#2F2F36" stroke="#D4537E" stroke-width="1.5"/>
-<text class="h" x="364" y="182" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">EoE</text>
-<rect x="436" y="158" width="60" height="48" fill="none" stroke="#8C8C8C" stroke-width="1" stroke-dasharray="3 2"/>
-<text class="h" x="466" y="182" fill="#B4B2A9" text-anchor="middle" dominant-baseline="central">...</text>
-<rect x="508" y="158" width="132" height="48" fill="#2F2F36" stroke="#D4537E" stroke-width="1.5"/>
-<text class="h" x="574" y="182" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">PDO</text>
+    <g class="protocol" stroke="#e16c99">
+      <rect x="42" y="158" width="80" height="44"/>
+      <rect x="132" y="158" width="80" height="44"/>
+      <rect x="222" y="158" width="80" height="44"/>
+      <text x="82" y="186">CoE</text>
+      <text x="172" y="186">FoE</text>
+      <text x="262" y="186">EoE</text>
+      <rect x="312" y="158" width="54" height="44" stroke="#a1a1ad" stroke-dasharray="4 3"/>
+      <text x="339" y="185">...</text>
+      <rect x="382" y="158" width="164" height="44"/>
+      <text x="464" y="185" style="font-size:14px">Slave Management</text>
+      <rect x="576" y="158" width="88" height="44"/>
+      <rect x="682" y="158" width="88" height="44"/>
+      <text x="620" y="186">PDO</text>
+      <text x="726" y="186">DC</text>
+    </g>
 
-<path d="M100 206 L100 222 M232 206 L232 222 M364 206 L364 222 M466 206 L466 222 M100 222 L466 222" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<line x1="190" y1="222" x2="190" y2="238" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<path d="M640 182 L660 182 L660 357 L646 357" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<line x1="646" y1="357" x2="641" y2="357" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
+    <g stroke="#80afe1">
+      <rect x="42" y="224" width="324" height="44"/>
+      <text x="204" y="252">Mailbox Thread</text>
+      <rect x="382" y="224" width="164" height="44"/>
+      <text x="464" y="252">Scan Thread</text>
+    </g>
+    <rect x="42" y="290" width="504" height="44" stroke="#b195d9"/>
+    <text x="294" y="318">Shared Datagram Queue</text>
 
-<rect x="40" y="238" width="300" height="58" fill="#2F2F36" stroke="#658CB8" stroke-width="1.5"/>
-<text class="h" x="190" y="267" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">mailbox thread</text>
+    <g stroke="#5dcaa5">
+      <rect x="42" y="356" width="356" height="44"/>
+      <rect x="414" y="356" width="356" height="44"/>
+      <text x="220" y="384">Nonperiod Thread<tspan style="fill:#80dfc0"> · IDLE</tspan></text>
+      <text x="592" y="384">Period Timer<tspan style="fill:#80dfc0"> · RUNNING</tspan></text>
+    </g>
 
-<rect x="352" y="238" width="288" height="58" fill="#2F2F36" stroke="#658CB8" stroke-width="1.5"/>
-<text class="h" x="496" y="267" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">scan thread</text>
+    <g transform="translate(0 66)">
+      <rect x="42" y="356" width="728" height="44" stroke="#b195d9"/>
+      <text x="406" y="384">Datagram Engine</text>
 
-<path d="M190 296 L190 312 M496 296 L496 312 M190 312 L496 312" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<line x1="190" y1="312" x2="190" y2="328" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="496" y1="312" x2="496" y2="328" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
+      <g stroke="#f4ad5e">
+        <rect x="42" y="422" width="728" height="46"/>
+        <path d="M229 445h54m-7-6 7 6-7 6 M583 445h-54m7-6-7 6 7 6"/>
+        <circle cx="224" cy="445" r="5"/>
+        <circle cx="588" cy="445" r="5"/>
+        <text x="406" y="451" style="fill:#ffc17b;font-weight:bold">Cable Redundancy</text>
+      </g>
+      <g class="ports" stroke="#6dc7d9">
+        <rect x="42" y="490" width="356" height="44"/>
+        <rect x="414" y="490" width="356" height="44"/>
+        <text x="220" y="518">Netdev MAIN</text>
+        <text x="592" y="518">Netdev BACKUP</text>
+      </g>
 
-<rect x="40" y="328" width="300" height="58" fill="#2F2F36" stroke="#5DCAA5" stroke-width="1.5"/>
-<text class="h" x="190" y="357" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">nonperiod thread</text>
-
-<rect x="352" y="328" width="288" height="58" fill="#2F2F36" stroke="#5DCAA5" stroke-width="1.5"/>
-<text class="h" x="496" y="357" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">period timer</text>
-
-<line x1="190" y1="386" x2="190" y2="418" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="496" y1="386" x2="496" y2="418" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-
-<rect x="40" y="418" width="600" height="48" fill="#2F2F36" stroke="#937AB3" stroke-width="1.5"/>
-<text class="h" x="340" y="442" fill="#F0F0F0" text-anchor="middle" dominant-baseline="central">netdev</text>
-
-<path d="M340 466 L340 482 M110 482 L569 482" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<line x1="110" y1="482" x2="110" y2="498" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="263" y1="482" x2="263" y2="498" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="416" y1="482" x2="416" y2="498" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-<line x1="569" y1="482" x2="569" y2="498" stroke="#8C8C8C" stroke-width="1" marker-end="url(#arrow)"/>
-
-<rect x="40" y="498" width="140" height="48" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<text class="s" x="110" y="522" fill="#C9C9C9" text-anchor="middle" dominant-baseline="central">HPM</text>
-<rect x="193" y="498" width="140" height="48" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<text class="s" x="263" y="522" fill="#C9C9C9" text-anchor="middle" dominant-baseline="central">STM32H7</text>
-<rect x="346" y="498" width="140" height="48" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<text class="s" x="416" y="522" fill="#C9C9C9" text-anchor="middle" dominant-baseline="central">Renesas</text>
-<rect x="499" y="498" width="141" height="48" fill="none" stroke="#8C8C8C" stroke-width="1"/>
-<text class="s" x="569" y="522" fill="#C9C9C9" text-anchor="middle" dominant-baseline="central">...</text>
+      <g class="platform" stroke="#898995">
+        <rect x="42" y="574" width="728" height="74"/>
+        <path d="M250 590v42 M458 590v42"/>
+        <path d="M666 590v42" stroke-dasharray="4 3"/>
+        <text x="146" y="617">HPMicro</text>
+        <text x="354" y="617">STM32H7</text>
+        <text x="562" y="617">Renesas</text>
+        <text x="718" y="616">...</text>
+      </g>
+    </g>
+  </g>
 </svg>

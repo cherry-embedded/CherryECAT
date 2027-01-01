@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "ec_master.h"
+#include "ec_topology.h"
 
 /** Maximum clock difference (in ns) before going to SAFEOP.
  *
@@ -32,6 +33,7 @@ static void ec_slave_init(ec_slave_t *slave,
     slave->netdev_idx = netdev_idx;
     slave->autoinc_address = autoinc_address;
     slave->station_address = station_address;
+    slave->station_assigned = false;
 
     slave->requested_state = EC_SLAVE_STATE_PREOP;
 }
@@ -131,148 +133,6 @@ static uint64_t ec_slave_state_change_timeout_ns(ec_slave_state_t old_state, ec_
     }
 
     return (10000 * 1000 * 1000ULL); // default [ns]
-}
-
-static uint8_t ec_slave_get_previous_port(const ec_slave_t *slave, uint8_t port_index)
-{
-    static const uint8_t prev_table[EC_MAX_PORTS] = {
-        2, 3, 1, 0
-    };
-
-    do {
-        port_index = prev_table[port_index];
-        if (slave->ports[port_index].next_slave) {
-            return port_index;
-        }
-    } while (port_index);
-
-    return 0;
-}
-
-static uint8_t ec_slave_get_next_port(const ec_slave_t *slave, uint8_t port_index)
-{
-    static const uint8_t next_table[EC_MAX_PORTS] = {
-        3, 2, 0, 1
-    };
-
-    do {
-        port_index = next_table[port_index];
-        if (slave->ports[port_index].next_slave) {
-            return port_index;
-        }
-    } while (port_index);
-
-    return 0;
-}
-
-/** Calculates the sum of round-trip-times of connected ports 1-3.
- *
- * \return Round-trip-time in ns.
- */
-static uint32_t ec_slave_calc_rtt_sum(const ec_slave_t *slave)
-{
-    uint32_t rtt_sum = 0, rtt;
-    uint8_t port_index = ec_slave_get_next_port(slave, 0);
-
-    while (port_index != 0) {
-        uint8_t prev_index =
-            ec_slave_get_previous_port(slave, port_index);
-
-        rtt = slave->ports[port_index].receive_time -
-              slave->ports[prev_index].receive_time;
-        rtt_sum += rtt;
-        port_index = ec_slave_get_next_port(slave, port_index);
-    }
-
-    return rtt_sum;
-}
-
-/** Finds the next slave supporting DC delay measurement.
- *
- * \return Next DC slave, or NULL.
- */
-static ec_slave_t *ec_slave_find_next_dc_slave(ec_slave_t *slave)
-{
-    uint8_t port_index;
-    ec_slave_t *dc_slave = NULL;
-
-    if (slave->base_dc_supported) {
-        dc_slave = slave;
-    } else {
-        port_index = ec_slave_get_next_port(slave, 0);
-
-        while (port_index != 0) {
-            ec_slave_t *next = slave->ports[port_index].next_slave;
-
-            if (next) {
-                dc_slave = ec_slave_find_next_dc_slave(next);
-
-                if (dc_slave) {
-                    break;
-                }
-            }
-            port_index = ec_slave_get_next_port(slave, port_index);
-        }
-    }
-
-    return dc_slave;
-}
-
-static void ec_slave_calc_port_delays(ec_slave_t *slave)
-{
-    uint8_t port_index;
-    ec_slave_t *next_slave, *next_dc;
-    uint32_t rtt, next_rtt_sum;
-
-    if (!slave->base_dc_supported)
-        return;
-
-    port_index = ec_slave_get_next_port(slave, 0);
-
-    while (port_index != 0) {
-        next_slave = slave->ports[port_index].next_slave;
-        next_dc = ec_slave_find_next_dc_slave(next_slave);
-
-        if (next_dc) {
-            uint8_t prev_port =
-                ec_slave_get_previous_port(slave, port_index);
-
-            rtt = slave->ports[port_index].receive_time -
-                  slave->ports[prev_port].receive_time;
-            next_rtt_sum = ec_slave_calc_rtt_sum(next_dc);
-
-            slave->ports[port_index].delay_to_next_dc =
-                (rtt - next_rtt_sum) / 2;
-            next_dc->ports[0].delay_to_next_dc =
-                (rtt - next_rtt_sum) / 2;
-        }
-
-        port_index = ec_slave_get_next_port(slave, port_index);
-    }
-}
-
-static void ec_slave_calc_transmission_delays(ec_slave_t *slave, uint32_t *delay)
-{
-    unsigned int i;
-    ec_slave_t *next_dc;
-
-    slave->transmission_delay = *delay;
-
-    i = ec_slave_get_next_port(slave, 0);
-
-    while (i != 0) {
-        ec_slave_port_t *port = &slave->ports[i];
-        next_dc = ec_slave_find_next_dc_slave(port->next_slave);
-        if (next_dc) {
-            *delay = *delay + port->delay_to_next_dc;
-
-            ec_slave_calc_transmission_delays(next_dc, delay);
-        }
-
-        i = ec_slave_get_next_port(slave, i);
-    }
-
-    *delay = *delay + slave->ports[0].delay_to_next_dc;
 }
 
 static int ec_slave_state_clear_ack_error(ec_slave_t *slave, ec_slave_state_t requested_state)
@@ -423,7 +283,7 @@ static inline void ec_slave_fmmu_config(ec_sm_info_t *sm, uint8_t *data)
     EC_WRITE_U16(data + 14, 0x0000); // reserved
 }
 
-static int ec_slave_config(ec_slave_t *slave)
+static int ec_slave_request_state_change(ec_slave_t *slave)
 {
     ec_datagram_t *datagram;
     uint64_t start_time;
@@ -845,121 +705,6 @@ errorout:
     }
 }
 
-static void ec_master_clear_slaves(ec_master_t *master)
-{
-    ec_slave_t *slave;
-
-    if (master->slaves) {
-        for (uint32_t slave_index = 0; slave_index < master->slave_count; slave_index++) {
-            slave = master->slaves + slave_index;
-            ec_slave_clear(slave);
-        }
-
-        ec_slave_t *slaves = master->slaves;
-        master->slaves = NULL;
-        master->slave_count = 0;
-        ec_osal_free(slaves);
-    }
-
-    master->slave_count = 0;
-    master->dc_ref_clock = NULL;
-    master->dc_sync0_valid = false;
-}
-
-static int ec_master_calc_topology(ec_master_t *master, ec_slave_t *port0_slave, unsigned int *slave_position)
-{
-    ec_slave_t *slave = master->slaves + *slave_position;
-    unsigned int port_index;
-    int ret;
-
-    static const unsigned int next_table[EC_MAX_PORTS] = {
-        3, 2, 0, 1
-    };
-
-    slave->ports[0].next_slave = port0_slave;
-
-    port_index = 3;
-    while (port_index != 0) {
-        if (!slave->ports[port_index].link.loop_closed) {
-            *slave_position = *slave_position + 1;
-            if (*slave_position < master->slave_count) {
-                slave->ports[port_index].next_slave =
-                    master->slaves + *slave_position;
-                ret = ec_master_calc_topology(master,
-                                              slave, slave_position);
-                if (ret) {
-                    return ret;
-                }
-            } else {
-                return -1;
-            }
-        }
-
-        port_index = next_table[port_index];
-    }
-
-    return 0;
-}
-
-static void ec_master_find_dc_ref_clock(ec_master_t *master)
-{
-    ec_slave_t *slave, *ref = NULL;
-
-    // Use first slave with DC support as reference clock
-    for (slave = master->slaves;
-         slave < master->slaves + master->slave_count;
-         slave++) {
-        if (slave->base_dc_supported) {
-            ref = slave;
-            break;
-        }
-    }
-
-    master->dc_ref_clock = ref;
-
-    if (ref) {
-        EC_LOG_INFO("Using slave %u as DC reference clock\n", ref->index);
-    } else {
-        EC_LOG_INFO("No DC reference clock found\n");
-    }
-
-    ec_datagram_fpwr(&master->dc_ref_sync_datagram,
-                     ref ? ref->station_address : 0xffff, ESCREG_OF(ESCREG->SYS_TIME), ref ? (ref->base_dc_range == EC_DC_64 ? 8 : 4) : 4);
-    ec_datagram_frmw(&master->dc_all_sync_datagram,
-                     ref ? ref->station_address : 0xffff, ESCREG_OF(ESCREG->SYS_TIME), ref ? (ref->base_dc_range == EC_DC_64 ? 8 : 4) : 4);
-}
-
-static void ec_master_calc_transmission_delays(ec_master_t *master)
-{
-    ec_slave_t *slave;
-
-    for (slave = master->slaves;
-         slave < master->slaves + master->slave_count;
-         slave++) {
-        ec_slave_calc_port_delays(slave);
-    }
-
-    if (master->dc_ref_clock) {
-        uint32_t delay = 0;
-        ec_slave_calc_transmission_delays(master->dc_ref_clock, &delay);
-    }
-}
-
-static void ec_master_calc_dc(ec_master_t *master)
-{
-    unsigned int slave_position = 0;
-
-    // find DC reference clock
-    ec_master_find_dc_ref_clock(master);
-
-    // calculate bus topology
-    EC_ASSERT_MSG(ec_master_calc_topology(master, NULL, &slave_position) == 0,
-                  "Failed to calculate bus topology\n");
-
-    // calculate transmission delay
-    ec_master_calc_transmission_delays(master);
-}
-
 static void ec_slave_set_offline(ec_slave_t *slave)
 {
     if (slave->online) {
@@ -977,9 +722,7 @@ static void ec_slave_set_offline(ec_slave_t *slave)
     ec_osal_leave_critical_section(flags);
 }
 
-/* Linear chain: a cable break may remove a suffix, but must not change the
- * identity/order of the remaining configured positions. Validate the whole
- * chain before allowing any recovered slave to enter OP. */
+/* Check current positions before restoring an offline slave's station address. */
 static void ec_master_check_topology(ec_master_t *master)
 {
     ec_datagram_t *datagram = &master->main_datagram;
@@ -1003,7 +746,8 @@ static void ec_master_check_topology(ec_master_t *master)
             continue;
         }
         address = EC_READ_U16(datagram->data);
-        if (address == slave->station_address && slave->online) {
+        slave->station_assigned = address == slave->station_address;
+        if (slave->station_assigned && slave->online) {
             continue;
         }
 
@@ -1030,6 +774,7 @@ static void ec_master_check_topology(ec_master_t *master)
                 continue;
             }
         }
+        slave->station_assigned = true;
         slave->alstatus_code = 0;
         slave->online = true;
         EC_SLAVE_LOG_INFO("Slave %u reconnected, restoring configuration\n", slave->index);
@@ -1093,111 +838,107 @@ static void ec_master_scan_slaves_state(ec_master_t *master)
 
         if (((slave->requested_state != slave->current_state) && (slave->alstatus_code == 0)) ||
             slave->force_update) {
-            if (ec_slave_config(slave) == 0) {
+            if (ec_slave_request_state_change(slave) == 0) {
                 slave->force_update = false;
             }
         }
     }
 }
 
+static void ec_master_update_bus_state(ec_master_t *master)
+{
+    ec_datagram_t *datagram = &master->main_datagram;
+    int ret = ec_master_read_bus_state(master);
+
+    if (ret < 0 && ret != -EC_ERR_WC) {
+        /* Preserve the previous count and continue checking individual positions. */
+        return;
+    }
+    uint8_t states = datagram->working_counter ? EC_READ_U8(datagram->data) : 0;
+    if (master->slaves_state[EC_NETDEV_MAIN] != states) {
+        master->slaves_state[EC_NETDEV_MAIN] = states;
+        if (states) {
+            EC_LOG_INFO("Slaves state on %s device: %s\n",
+                        master->netdev[EC_NETDEV_MAIN]->name, ec_state_string(states, 1));
+        }
+    }
+    if (master->slaves_working_counter[EC_NETDEV_MAIN] != datagram->working_counter) {
+        master->slaves_working_counter[EC_NETDEV_MAIN] = datagram->working_counter;
+        EC_LOG_INFO("%u slaves responding on %s device\n", datagram->working_counter, master->netdev[EC_NETDEV_MAIN]->name);
+    }
+}
+
+static void ec_master_clear_slaves(ec_master_t *master)
+{
+    ec_slave_t *slave;
+
+    if (master->slaves) {
+        for (uint32_t slave_index = 0; slave_index < master->slave_count; slave_index++) {
+            slave = master->slaves + slave_index;
+            ec_slave_clear(slave);
+        }
+
+        ec_slave_t *slaves = master->slaves;
+        master->slaves = NULL;
+        master->slave_count = 0;
+        ec_osal_free(slaves);
+    }
+
+    master->slave_count = 0;
+    master->dc_ref_clock = NULL;
+    master->dc_sync0_valid = false;
+}
+
 void ec_slaves_scanning(ec_master_t *master)
 {
     ec_datagram_t *datagram;
     ec_slave_t *slave;
-    uint8_t netdev_idx;
+    ec_netdev_t *netdev = master->netdev[EC_NETDEV_MAIN];
     uint64_t scan_jiffies;
     int ret = 0;
 
     datagram = &master->main_datagram;
 
-    for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-        if (!master->link_state[netdev_idx] && master->netdev[netdev_idx]->link_state) {
-            EC_LOG_INFO("Detect link up on %s\n",
-                        master->netdev[netdev_idx]->name);
-        }
-
-        if (master->link_state[netdev_idx] && !master->netdev[netdev_idx]->link_state) {
-            EC_LOG_INFO("Detect link down on %s\n",
-                        master->netdev[netdev_idx]->name);
-
-            for (uint32_t i = 0; i < master->slave_count; i++) {
-                if (master->slaves[i].netdev_idx == netdev_idx) {
-                    ec_slave_set_offline(&master->slaves[i]);
-                }
-            }
-            master->slaves_state[netdev_idx] = 0;
-            master->slaves_working_counter[netdev_idx] = 0;
-        }
-        master->link_state[netdev_idx] = master->netdev[netdev_idx]->link_state;
-    }
-
-    for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-        if (!master->link_state[netdev_idx]) {
-            continue;
-        }
-        ec_datagram_brd(datagram, ESCREG_OF(ESCREG->AL_STAT), 2);
-        ec_datagram_zero(datagram);
-        datagram->netdev_idx = netdev_idx;
-        ret = ec_master_queue_ext_datagram(master, datagram, true, true);
-        if (ret < 0 && ret != -EC_ERR_WC) {
-            // Check individual positions below; one lost broadcast is not a topology change.
-            continue;
-        }
-
-        if (datagram->working_counter != master->slaves_working_counter[netdev_idx]) {
-            master->slaves_working_counter[netdev_idx] = datagram->working_counter;
-            EC_LOG_INFO("%u slaves responding on %s device\n",
-                        master->slaves_working_counter[netdev_idx],
-                        master->netdev[netdev_idx]->name);
-        }
-
-        if (master->slaves_working_counter[netdev_idx] > 0) {
-            uint8_t states = EC_READ_U8(datagram->data);
-            if (states != master->slaves_state[netdev_idx]) {
-                // slave states changed
-                master->slaves_state[netdev_idx] = states;
-                EC_LOG_INFO("Slaves state on %s device: %s\n",
-                            master->netdev[netdev_idx]->name, ec_state_string(states, 1));
-            }
-        } else {
-            master->slaves_state[netdev_idx] = 0;
+    bool link_up = ec_master_link_up(master);
+    if (master->link_state[EC_NETDEV_MAIN] != link_up) {
+        EC_LOG_INFO("Detect link %s on %s\n", link_up ? "up" : "down", netdev ? netdev->name : "main");
+        master->link_state[EC_NETDEV_MAIN] = link_up;
+        if (!link_up) {
+            master->slaves_state[EC_NETDEV_MAIN] = 0;
+            master->slaves_working_counter[EC_NETDEV_MAIN] = 0;
         }
     }
 
-    if (master->scan_done && !master->rescan_request) {
-        for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-            uint32_t configured_count = 0;
-            for (uint32_t i = 0; i < master->slave_count; i++) {
-                configured_count += master->slaves[i].netdev_idx == netdev_idx;
-            }
-            if (master->slaves_working_counter[netdev_idx] > configured_count) {
-                EC_LOG_WRN("New device detected; stopping OP and rescanning\n");
-                size_t flags = ec_osal_enter_critical_section();
-                master->rescan_request = true;
-                ec_osal_leave_critical_section(flags);
+    if (!link_up) {
+        for (uint32_t i = 0; i < master->slave_count; i++) {
+            if (master->slaves[i].online) {
+                ec_slave_set_offline(&master->slaves[i]);
             }
         }
+        /* Keep an explicit single-port rescan able to clear a disconnected bus. */
         if (!master->rescan_request) {
-            ec_master_check_topology(master);
+            return;
         }
-    } else if (!master->scan_done) {
-        for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-            if (master->slaves_working_counter[netdev_idx]) {
-                size_t flags = ec_osal_enter_critical_section();
-                master->rescan_request = true;
-                ec_osal_leave_critical_section(flags);
-            }
-        }
+    } else {
+        ec_master_update_bus_state(master);
+    }
+
+    uint32_t total = master->slaves_working_counter[EC_NETDEV_MAIN];
+    if (total && (!master->scan_done || total > master->slave_count)) {
+        size_t flags = ec_osal_enter_critical_section();
+        master->rescan_request = true;
+        ec_osal_leave_critical_section(flags);
+    } else if (master->scan_done && !master->rescan_request) {
+        ec_master_check_topology(master);
     }
 
     if (master->rescan_request) {
-        uint32_t count = 0, slave_index, autoinc_address;
+        uint32_t slave_index;
         ec_slave_t *slaves;
         uint8_t step = 0;
         size_t flags;
 
         ec_osal_mutex_take(master->scan_lock);
-
         ec_master_stop(master);
 
         master->scan_done = false;
@@ -1207,71 +948,48 @@ void ec_slaves_scanning(ec_master_t *master)
 
         scan_jiffies = jiffies;
 
-        for (uint8_t i = EC_NETDEV_MAIN; i < CONFIG_EC_MAX_NETDEVS; i++) {
-            count += master->slaves_working_counter[i];
-        }
-
-        if (!count) {
+        if (!total) {
             step = 1;
             goto mutex_unlock;
         }
 
-        slaves = ec_osal_malloc(sizeof(ec_slave_t) * count);
+        slaves = ec_osal_malloc(sizeof(ec_slave_t) * total);
         if (!slaves) {
             step = 2;
             goto mutex_unlock;
         }
 
-        memset(slaves, 0, sizeof(ec_slave_t) * count);
+        memset(slaves, 0, sizeof(ec_slave_t) * total);
 
-        slave_index = 0;
-        for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-            autoinc_address = 0;
-            for (uint32_t j = 0; j < master->slaves_working_counter[netdev_idx]; j++) {
-                slave = slaves + slave_index;
-
-                ec_slave_init(slave, slave_index, master, netdev_idx, (int16_t)autoinc_address * (-1), slave_index + 1001);
-
-                slave_index++;
-                autoinc_address++;
-            }
+        for (slave_index = 0; slave_index < total; slave_index++) {
+            ec_slave_init(&slaves[slave_index], slave_index, master, EC_NETDEV_MAIN,
+                          (uint16_t)(0U - slave_index), slave_index + 1001);
         }
         master->slaves = slaves;
-        master->slave_count = count;
+        master->slave_count = total;
 
-        for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-            if (master->slaves_working_counter[netdev_idx] == 0) {
-                continue;
-            }
-            // Request INIT before changing addresses; mailbox SMs are configured before PREOP later.
-            ec_datagram_bwr(datagram, ESCREG_OF(ESCREG->AL_CTRL), 2);
-            EC_WRITE_U16(datagram->data, EC_SLAVE_STATE_INIT | EC_SLAVE_STATE_ACK_ERR);
-            datagram->netdev_idx = netdev_idx;
-            ret = ec_master_queue_ext_datagram(master, datagram, true, true);
-            if (ret < 0) {
-                step = 3;
-                goto mutex_unlock;
-            }
+        /* Reset all stations before assigning fixed addresses. */
+        datagram->netdev_idx = EC_NETDEV_MAIN;
+        ec_datagram_bwr(datagram, ESCREG_OF(ESCREG->AL_CTRL), 2);
+        EC_WRITE_U16(datagram->data, EC_SLAVE_STATE_INIT | EC_SLAVE_STATE_ACK_ERR);
+        ret = ec_master_queue_ext_datagram(master, datagram, true, true);
+        if (ret < 0) {
+            step = 3;
+            goto mutex_unlock;
+        }
 
-            // Clear station address
-            ec_datagram_bwr(datagram, ESCREG_OF(ESCREG->STATION_ADDR), 2);
-            ec_datagram_zero(datagram);
-            datagram->netdev_idx = netdev_idx;
-            ret = ec_master_queue_ext_datagram(master, datagram, true, true);
-            if (ret < 0) {
-                step = 3;
-                goto mutex_unlock;
-            }
+        ec_datagram_bwr(datagram, ESCREG_OF(ESCREG->STATION_ADDR), 2);
+        ec_datagram_zero(datagram);
+        ret = ec_master_queue_ext_datagram(master, datagram, true, true);
+        if (ret < 0) {
+            step = 3;
+            goto mutex_unlock;
+        }
 
-            // Latch port receive times for DC transmission-delay measurement
-            ec_datagram_bwr(datagram, ESCREG_OF(ESCREG->RCV_TIME[0]), 4);
-            ec_datagram_zero(datagram);
-            datagram->netdev_idx = netdev_idx;
-            ret = ec_master_queue_ext_datagram(master, datagram, true, true);
-            if (ret < 0) {
-                step = 4;
-                goto mutex_unlock;
-            }
+        ret = ec_master_latch_receive_times(master);
+        if (ret < 0) {
+            step = 4;
+            goto mutex_unlock;
         }
 
         for (slave_index = 0; slave_index < master->slave_count; slave_index++) {
@@ -1289,6 +1007,7 @@ void ec_slaves_scanning(ec_master_t *master)
                 goto mutex_unlock;
             }
 
+            slave->station_assigned = true;
             // Read AL state
             ec_datagram_fprd(datagram, slave->station_address, ESCREG_OF(ESCREG->AL_STAT), 2);
             ec_datagram_zero(datagram);
@@ -1345,39 +1064,17 @@ void ec_slaves_scanning(ec_master_t *master)
                     goto mutex_unlock;
                 }
 
-                // Read DC port receive times
-                ec_datagram_fprd(datagram, slave->station_address, ESCREG_OF(ESCREG->RCV_TIME[0]), 16);
-                ec_datagram_zero(datagram);
-                datagram->netdev_idx = slave->netdev_idx;
-                ret = ec_master_queue_ext_datagram(master, datagram, true, true);
+                ret = ec_slave_read_receive_times(slave);
                 if (ret < 0) {
                     step = 9;
                     goto mutex_unlock;
                 }
-
-                for (uint8_t i = 0; i < EC_MAX_PORTS; i++) {
-                    slave->ports[i].receive_time = EC_READ_U32(datagram->data + 4 * i);
-                }
             }
 
-            // Read data link status
-            ec_datagram_fprd(datagram, slave->station_address, ESCREG_OF(ESCREG->ESC_DL_STAT), 2);
-            ec_datagram_zero(datagram);
-            datagram->netdev_idx = slave->netdev_idx;
-            ret = ec_master_queue_ext_datagram(master, datagram, true, true);
+            ret = ec_slave_read_dl_status(slave);
             if (ret < 0) {
                 step = 10;
                 goto mutex_unlock;
-            }
-
-            uint16_t dl_status = EC_READ_U16(datagram->data);
-            for (uint8_t i = 0; i < EC_MAX_PORTS; i++) {
-                slave->ports[i].link.link_up =
-                    dl_status & (1 << (4 + i)) ? 1 : 0;
-                slave->ports[i].link.loop_closed =
-                    dl_status & (1 << (8 + i * 2)) ? 1 : 0;
-                slave->ports[i].link.signal_detected =
-                    dl_status & (1 << (9 + i * 2)) ? 1 : 0;
             }
 
             uint16_t sii_offset = EC_FIRST_SII_CATEGORY_OFFSET;
@@ -1512,10 +1209,13 @@ void ec_slaves_scanning(ec_master_t *master)
             slave->force_update = true;
         }
 
+        ret = ec_master_calc_dc(master);
+        if (ret < 0) {
+            step = 16;
+            goto mutex_unlock;
+        }
         EC_LOG_INFO("Bus scanning completed in %u ms\n", (unsigned int)((jiffies - scan_jiffies) / 1000000));
         master->scan_done = true;
-
-        ec_master_calc_dc(master);
 
     mutex_unlock:
         flags = ec_osal_enter_critical_section();

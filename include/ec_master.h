@@ -117,6 +117,23 @@ typedef struct ec_master {
     uint32_t actual_working_counter;   /**< Actual working counter for PDO datagrams. */
 } ec_master_t;
 
+static inline uint8_t ec_master_link_mask(const ec_master_t *master)
+{
+    uint8_t mask = 0;
+
+    for (uint8_t i = 0; i < CONFIG_EC_MAX_NETDEVS; i++) {
+        if (master->netdev[i] && master->netdev[i]->link_state) {
+            mask |= 1U << i;
+        }
+    }
+    return mask;
+}
+
+static inline bool ec_master_link_up(const ec_master_t *master)
+{
+    return ec_master_link_mask(master) != 0;
+}
+
 int ec_master_init(ec_master_t *master, uint8_t master_index);
 void ec_master_deinit(ec_master_t *master);
 int ec_master_start(ec_master_t *master, ec_master_config_t *config);

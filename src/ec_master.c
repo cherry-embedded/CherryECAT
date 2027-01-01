@@ -15,6 +15,8 @@ EC_FAST_CODE_SECTION void ec_master_queue_datagram(ec_master_t *master, ec_datag
 {
     ec_datagram_t *queued_datagram;
 
+    datagram->working_counter = 0;
+
     ec_dlist_for_each_entry(queued_datagram, &master->datagram_queue, queue)
     {
         if (queued_datagram == datagram) {
@@ -46,15 +48,13 @@ EC_FAST_CODE_SECTION void ec_master_send_datagrams(ec_master_t *master, uint8_t 
     uint8_t *frame_data, *cur_data = NULL;
     void *follows_word;
     uint64_t jiffies_sent;
-    unsigned int datagram_count, more_datagrams_waiting;
+    unsigned int more_datagrams_waiting;
     ec_dlist_t sent_datagrams;
 
-    (void)datagram_count;
-
-    datagram_count = 0;
     ec_dlist_init(&sent_datagrams);
 
     do {
+        size_t time_offset = 0;
         frame_data = NULL;
         follows_word = NULL;
         more_datagrams_waiting = 0;
@@ -101,6 +101,9 @@ EC_FAST_CODE_SECTION void ec_master_send_datagrams(ec_master_t *master, uint8_t 
             follows_word = cur_data + 6;
             cur_data += EC_DATAGRAM_HEADER_SIZE;
 
+            if (datagram == &master->dc_ref_sync_datagram && datagram->type == EC_DATAGRAM_FPWR) {
+                time_offset = cur_data - frame_data;
+            }
             // EtherCAT datagram data
             ec_memcpy(cur_data, datagram->data, datagram->data_size);
             cur_data += datagram->data_size;
@@ -125,122 +128,118 @@ EC_FAST_CODE_SECTION void ec_master_send_datagrams(ec_master_t *master, uint8_t 
         EC_LOG_DBG("frame size: %u\n", cur_data - frame_data);
 
         // send frame
+        jiffies_sent = jiffies;
+        if (time_offset) {
+            if (master->dc_ref_sync_datagram.data_size == 8) {
+                EC_WRITE_U64(frame_data + time_offset, jiffies_sent);
+            } else {
+                EC_WRITE_U32(frame_data + time_offset, jiffies_sent);
+            }
+        }
         if (ec_netdev_send(master->netdev[netdev_idx], cur_data - frame_data) < 0) {
             EC_LOG_ERR("ec_netdev_send() failed.\n");
         }
-
-        jiffies_sent = jiffies;
 
         // set datagram states and sending timestamps
         ec_dlist_for_each_entry_safe(datagram, next, &sent_datagrams, sent)
         {
             datagram->state = EC_DATAGRAM_SENT;
             datagram->jiffies_sent = jiffies_sent;
-            ec_dlist_del_init(&datagram->sent); // empty list of sent datagrams
-
-            datagram_count++;
+            ec_dlist_del_init(&datagram->sent);
         }
     } while (more_datagrams_waiting);
 }
 
+static inline bool ec_datagram_has_read_data(ec_datagram_type_t type)
+{
+    return type != EC_DATAGRAM_APWR && type != EC_DATAGRAM_FPWR &&
+           type != EC_DATAGRAM_BWR && type != EC_DATAGRAM_LWR;
+}
+
 EC_FAST_CODE_SECTION void ec_master_receive_datagrams(ec_master_t *master,
-                                                      uint8_t netdev_idx,
+                                                      uint8_t rx_netdev_idx,
                                                       const uint8_t *frame_data,
                                                       size_t size)
 {
     size_t frame_size, data_size;
     uint8_t datagram_type, datagram_index;
-    uint32_t cmd_follows, matched;
+    bool matched;
     const uint8_t *cur_data;
     uint64_t jiffies_received;
-    uint32_t datagram_count;
     ec_datagram_t *datagram;
 
-    (void)datagram_count;
-
-    if (size < EC_FRAME_HEADER_SIZE) {
-        EC_LOG_ERR("Corrupted frame received on %s (size %u < %u byte)\n",
-                   master->netdev[netdev_idx]->name, size, EC_FRAME_HEADER_SIZE);
-        master->stats.corrupted++;
+    if (rx_netdev_idx >= CONFIG_EC_MAX_NETDEVS) {
         return;
+    }
+
+    frame_size = size >= EC_FRAME_HEADER_SIZE ? EC_READ_U16(frame_data) & 0x07FF : 0;
+    if (frame_size < EC_DATAGRAM_HEADER_SIZE + EC_DATAGRAM_WC_SIZE ||
+        frame_size + EC_FRAME_HEADER_SIZE > size) {
+        goto corrupted;
     }
 
     jiffies_received = jiffies;
+    cur_data = frame_data + EC_FRAME_HEADER_SIZE;
+    size = frame_size + EC_FRAME_HEADER_SIZE;
 
-    cur_data = frame_data;
-
-    // check length of entire frame
-    frame_size = EC_READ_U16(cur_data) & 0x07FF;
-    cur_data += EC_FRAME_HEADER_SIZE;
-
-    if (frame_size > size) {
-        EC_LOG_ERR("Corrupted frame received on %s (invalid frame size %u > received size %u)\n",
-                   master->netdev[netdev_idx]->name, frame_size, size);
-        master->stats.corrupted++;
-        return;
-    }
-
-    datagram_count = 0;
-    cmd_follows = 1;
-
-    while (cmd_follows) {
-        // process datagram header
-        datagram_type = EC_READ_U8(cur_data);
-        datagram_index = EC_READ_U8(cur_data + 1);
-        data_size = EC_READ_U16(cur_data + 6) & 0x07FF;
-        cmd_follows = EC_READ_U16(cur_data + 6) & 0x8000;
-        cur_data += EC_DATAGRAM_HEADER_SIZE;
-
-        if ((cur_data - frame_data + data_size + EC_DATAGRAM_WC_SIZE) > size) {
-            EC_LOG_ERR("Corrupted frame received on %s (invalid data size %u)\n",
-                       master->netdev[netdev_idx]->name, data_size);
-            master->stats.corrupted++;
-            return;
+    /* Reject a truncated datagram chain before completing any requests. */
+    size_t offset = EC_FRAME_HEADER_SIZE;
+    do {
+        if (size - offset < EC_DATAGRAM_HEADER_SIZE + EC_DATAGRAM_WC_SIZE) {
+            goto corrupted;
         }
+        uint16_t length = EC_READ_U16(frame_data + offset + 6);
+        offset += EC_DATAGRAM_HEADER_SIZE + (length & 0x07ff) + EC_DATAGRAM_WC_SIZE;
+        if (offset > size || ((length & 0x8000) != 0) != (offset < size)) {
+            goto corrupted;
+        }
+    } while (offset < size);
+
+    while (cur_data < frame_data + size) {
+        const uint8_t *header = cur_data;
+        const uint8_t *payload = header + EC_DATAGRAM_HEADER_SIZE;
+        datagram_type = EC_READ_U8(header);
+        datagram_index = EC_READ_U8(header + 1);
+        data_size = EC_READ_U16(header + 6) & 0x07FF;
+        uint16_t wc = EC_READ_U16(payload + data_size);
+        cur_data = payload + data_size + EC_DATAGRAM_WC_SIZE;
 
         // search for matching datagram in the queue
-        matched = 0;
+        matched = false;
         ec_dlist_for_each_entry(datagram, &master->datagram_queue, queue)
         {
             if ((datagram->index == datagram_index) &&
                 (datagram->state == EC_DATAGRAM_SENT) &&
                 (datagram->type == datagram_type) &&
                 (datagram->data_size == data_size)) {
-                matched = 1;
+                matched = true;
                 break;
             }
         }
 
         // no matching datagram was found
-        if (!matched) {
+        if (!matched || datagram->netdev_idx != rx_netdev_idx) {
             EC_LOG_DBG("No matching datagram found for index 0x%02X, type 0x%02X, size %u on %s\n",
                        datagram_index, datagram_type, data_size,
-                       master->netdev[netdev_idx]->name);
+                       master->netdev[rx_netdev_idx]->name);
             master->stats.unmatched++;
-
-            cur_data += data_size + EC_DATAGRAM_WC_SIZE;
             continue;
         }
 
-        if (datagram->type != EC_DATAGRAM_APWR &&
-            datagram->type != EC_DATAGRAM_FPWR &&
-            datagram->type != EC_DATAGRAM_BWR &&
-            datagram->type != EC_DATAGRAM_LWR) {
-            ec_memcpy(datagram->data, cur_data, data_size);
+        datagram->working_counter = wc;
+        if (ec_datagram_has_read_data(datagram->type)) {
+            ec_memcpy(datagram->data, payload, data_size);
         }
-        cur_data += data_size;
-
-        // set the datagram's working counter
-        datagram->working_counter = EC_READ_U16(cur_data);
-        cur_data += EC_DATAGRAM_WC_SIZE;
 
         // dequeue the received datagram
-        datagram->state = EC_DATAGRAM_RECEIVED;
         datagram->jiffies_received = jiffies_received;
+        datagram->state = EC_DATAGRAM_RECEIVED;
         ec_master_unqueue_datagram(master, datagram);
-
-        datagram_count++;
     }
+    return;
+
+corrupted:
+    master->stats.corrupted++;
 }
 
 EC_FAST_CODE_SECTION void ec_master_send(ec_master_t *master)
@@ -467,7 +466,6 @@ int ec_master_start(ec_master_t *master, ec_master_config_t *config)
     ec_slave_t *slave;
     uint32_t bitlen;
     uint8_t sm_idx;
-    uint8_t netdev_idx;
     volatile uint32_t timeout = 0;
     int ret = 0;
 
@@ -481,11 +479,9 @@ int ec_master_start(ec_master_t *master, ec_master_config_t *config)
                       (int64_t)config->shift_time <= config->cycle_time,
                   "Shift time %d ns is outside +/- cycle time %u ns.\n", config->shift_time, config->cycle_time);
 
-    for (netdev_idx = EC_NETDEV_MAIN; netdev_idx < CONFIG_EC_MAX_NETDEVS; netdev_idx++) {
-        if (!master->netdev[netdev_idx] || !master->netdev[netdev_idx]->link_state) {
-            ret = -EC_ERR_INVAL;
-            goto out;
-        }
+    if (!ec_master_link_up(master)) {
+        ret = -EC_ERR_INVAL;
+        goto out;
     }
 
     if (master->rescan_request || !master->scan_done || !master->slave_count) {
@@ -647,7 +643,7 @@ int ec_master_stop(ec_master_t *master)
             bool pending = false;
             for (uint32_t i = 0; i < master->slave_count; i++) {
                 ec_slave_t *slave = &master->slaves[i];
-                if (slave->online && master->netdev[slave->netdev_idx]->link_state &&
+                if (slave->online && ec_master_link_up(master) &&
                     slave->current_state != EC_SLAVE_STATE_PREOP) {
                     pending = true;
                     break;
@@ -744,13 +740,24 @@ EC_FAST_CODE_SECTION void ec_master_dc_sync_with_pi(ec_master_t *master, uint64_
     *offsettime = -(delta / 100) - (master->dc_sync_integral / 20); // Kp = 0.01f, Ki = 0.05f
 }
 
+static inline void ec_master_process_slave_pdo(ec_master_t *master, ec_slave_t *slave)
+{
+    if (!slave->online || slave->force_update || slave->current_state != EC_SLAVE_STATE_OP || !slave->config) {
+        return;
+    }
+
+    uint8_t *output = master->pdo_buffer[EC_NETDEV_MAIN] + slave->logical_start_address;
+    uint8_t *input = output + slave->odata_size;
+    if (slave->config->pdo_callback) {
+        slave->config->pdo_callback(slave, output, input);
+    }
+}
+
 EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
 {
     ec_master_t *master = (ec_master_t *)arg;
-    ec_slave_t *slave;
     uint64_t start_time;
     uint32_t period_ns;
-    uint64_t dc_ref_systime = 0;
     int32_t offsettime = 0;
 
     if (master->phase != EC_OPERATION) {
@@ -765,12 +772,13 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
 
     ec_master_receive(master);
 
+    uint32_t period = master->cycle_time;
     if (master->dc_ref_clock &&
         master->dc_sync_with_dc_ref_enable &&
         master->dc_sync0_valid &&
         master->dc_all_sync_datagram.state == EC_DATAGRAM_RECEIVED &&
         master->dc_all_sync_datagram.working_counter > 0) {
-        dc_ref_systime = EC_READ_U64(master->dc_all_sync_datagram.data) - master->dc_ref_clock->transmission_delay;
+        uint64_t dc_ref_systime = EC_READ_U64(master->dc_all_sync_datagram.data) - master->dc_ref_clock->transmission_delay;
 
         ec_master_dc_sync_with_pi(master, dc_ref_systime, &offsettime);
 
@@ -780,41 +788,27 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
         } else if (timer_period_ns > UINT32_MAX) {
             timer_period_ns = UINT32_MAX;
         }
-        ec_htimer_update((uint32_t)timer_period_ns);
-    } else {
-        ec_htimer_update(master->cycle_time);
+        period = (uint32_t)timer_period_ns;
     }
+    ec_htimer_update(period);
 
     master->actual_working_counter = 0;
 #ifndef CONFIG_EC_PDO_MULTI_DOMAIN
     if (master->pdo_datagram.state == EC_DATAGRAM_RECEIVED &&
         master->pdo_datagram.working_counter > 0) {
         for (uint32_t i = 0; i < master->slave_count; i++) {
-            slave = &master->slaves[i];
-
-            if (slave->online && !slave->force_update &&
-                slave->current_state == EC_SLAVE_STATE_OP &&
-                slave->config && slave->config->pdo_callback) {
-                slave->config->pdo_callback(slave,
-                                            (uint8_t *)&master->pdo_buffer[EC_NETDEV_MAIN][slave->logical_start_address],
-                                            (uint8_t *)&master->pdo_buffer[EC_NETDEV_MAIN][slave->logical_start_address + slave->odata_size]);
-            }
+            ec_master_process_slave_pdo(master, &master->slaves[i]);
         }
         master->actual_working_counter = master->pdo_datagram.working_counter;
     }
 #else
     for (uint32_t i = 0; i < master->slave_count; i++) {
-        slave = &master->slaves[i];
+        ec_slave_t *slave = &master->slaves[i];
 
         slave->actual_working_counter = 0;
         if (slave->pdo_datagram.state == EC_DATAGRAM_RECEIVED) {
-            if (slave->online && !slave->force_update &&
-                slave->pdo_datagram.working_counter == slave->expected_working_counter &&
-                slave->current_state == EC_SLAVE_STATE_OP &&
-                slave->config && slave->config->pdo_callback) {
-                slave->config->pdo_callback(slave,
-                                            (uint8_t *)&master->pdo_buffer[EC_NETDEV_MAIN][slave->logical_start_address],
-                                            (uint8_t *)&master->pdo_buffer[EC_NETDEV_MAIN][slave->logical_start_address + slave->odata_size]);
+            if (slave->pdo_datagram.working_counter == slave->expected_working_counter) {
+                ec_master_process_slave_pdo(master, slave);
             }
             master->actual_working_counter += slave->pdo_datagram.working_counter;
             slave->actual_working_counter = slave->pdo_datagram.working_counter;
@@ -824,11 +818,6 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
 
     if (master->dc_ref_clock && master->dc_ref_clock->online) {
         if (!master->dc_sync_with_dc_ref_enable) {
-            uint64_t sync_time = ec_timestamp_get_time_ns();
-            EC_WRITE_U32(master->dc_ref_sync_datagram.data, sync_time & 0xffffffff);
-            if (master->dc_ref_clock->base_dc_range == EC_DC_64) {
-                EC_WRITE_U32(master->dc_ref_sync_datagram.data + 4, (uint32_t)(sync_time >> 32));
-            }
             ec_master_queue_datagram(master, &master->dc_ref_sync_datagram);
         }
         ec_datagram_zero(&master->dc_all_sync_datagram);
@@ -839,8 +828,7 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
     ec_master_queue_datagram(master, &master->pdo_datagram);
 #else
     for (uint32_t i = 0; i < master->slave_count; i++) {
-        slave = &master->slaves[i];
-        ec_master_queue_datagram(master, &slave->pdo_datagram);
+        ec_master_queue_datagram(master, &master->slaves[i].pdo_datagram);
     }
 #endif
     ec_master_send(master);

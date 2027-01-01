@@ -6,6 +6,8 @@
 #ifndef EC_UTIL_H
 #define EC_UTIL_H
 
+#include <stdint.h>
+
 #if defined(__CC_ARM)
 #ifndef __USED
 #define __USED __attribute__((used))
@@ -118,37 +120,53 @@
 
 #define EC_ALIGN_UP(size, align) (((size) + (align)-1) & ~((align)-1))
 
-#define EC_WRITE_U8(DATA, VAL)                   \
-    do {                                         \
-        *((uint8_t *)(DATA)) = ((uint8_t)(VAL)); \
-    } while (0)
+/* EtherCAT fields are little-endian and may start at any byte offset.
+ * Convert the buffer once so expressions such as cur_data++ stay valid. */
+static inline void ec_write_u16(uint8_t data[], uint16_t value)
+{
+    data[0] = (uint8_t)value;
+    data[1] = (uint8_t)(value >> 8);
+}
 
-#define EC_WRITE_U16(DATA, VAL)                    \
-    do {                                           \
-        *((uint16_t *)(DATA)) = ((uint16_t)(VAL)); \
-    } while (0)
+static inline void ec_write_u32(uint8_t data[], uint32_t value)
+{
+    data[0] = (uint8_t)value;
+    data[1] = (uint8_t)(value >> 8);
+    data[2] = (uint8_t)(value >> 16);
+    data[3] = (uint8_t)(value >> 24);
+}
 
-#define EC_WRITE_U32(DATA, VAL)                    \
-    do {                                           \
-        *((uint32_t *)(DATA)) = ((uint32_t)(VAL)); \
-    } while (0)
+static inline void ec_write_u64(uint8_t data[], uint64_t value)
+{
+    ec_write_u32(&data[0], (uint32_t)value);
+    ec_write_u32(&data[4], (uint32_t)(value >> 32));
+}
 
-#define EC_WRITE_U64(DATA, VAL)                    \
-    do {                                           \
-        *((uint64_t *)(DATA)) = ((uint64_t)(VAL)); \
-    } while (0)
+static inline uint16_t ec_read_u16(const uint8_t data[])
+{
+    return (uint16_t)(data[0] | ((uint16_t)data[1] << 8));
+}
 
-#define EC_READ_U8(DATA) \
-    ((uint8_t) * ((uint8_t *)(DATA)))
+static inline uint32_t ec_read_u32(const uint8_t data[])
+{
+    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
+           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
+}
 
-#define EC_READ_U16(DATA) \
-    ((uint16_t) * ((uint16_t *)(DATA)))
+static inline uint64_t ec_read_u64(const uint8_t data[])
+{
+    return (uint64_t)ec_read_u32(&data[0]) | ((uint64_t)ec_read_u32(&data[4]) << 32);
+}
 
-#define EC_READ_U32(DATA) \
-    ((uint32_t) * ((uint32_t *)(DATA)))
+#define EC_WRITE_U8(DATA, VAL)  ((void)(((uint8_t *)(DATA))[0] = (uint8_t)(VAL)))
+#define EC_WRITE_U16(DATA, VAL) ec_write_u16((uint8_t *)(DATA), (uint16_t)(VAL))
+#define EC_WRITE_U32(DATA, VAL) ec_write_u32((uint8_t *)(DATA), (uint32_t)(VAL))
+#define EC_WRITE_U64(DATA, VAL) ec_write_u64((uint8_t *)(DATA), (uint64_t)(VAL))
 
-#define EC_READ_U64(DATA) \
-    ((uint64_t) * ((uint64_t *)(DATA)))
+#define EC_READ_U8(DATA)  (((const uint8_t *)(DATA))[0])
+#define EC_READ_U16(DATA) ec_read_u16((const uint8_t *)(DATA))
+#define EC_READ_U32(DATA) ec_read_u32((const uint8_t *)(DATA))
+#define EC_READ_U64(DATA) ec_read_u64((const uint8_t *)(DATA))
 
 #define ec_htons(A) ((((uint16_t)(A)&0xff00) >> 8) | \
                      (((uint16_t)(A)&0x00ff) << 8))

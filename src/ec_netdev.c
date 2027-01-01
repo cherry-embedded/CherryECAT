@@ -143,13 +143,12 @@ EC_FAST_CODE_SECTION void ec_netdev_receive(ec_netdev_t *netdev)
     uint32_t size;
 
     while (ec_netdev_low_level_get_rxbuf(netdev, &frame, &size) == 0) {
-        const uint8_t *ec_data = frame + ETH_HLEN;
-        uint32_t ec_size = size - ETH_HLEN;
-
         netdev->stats.rx_count++;
         netdev->stats.rx_bytes += size;
 
-        ec_master_receive_datagrams(netdev->master, netdev->index, ec_data, ec_size);
+        if (size >= ETH_HLEN && EC_READ_U16(frame + 12) == ec_htons(0x88a4)) {
+            ec_master_receive_datagrams(netdev->master, netdev->index, frame + ETH_HLEN, size - ETH_HLEN);
+        }
 
         ec_netdev_low_level_release_rxbuf(netdev);
     }

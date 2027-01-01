@@ -7,10 +7,28 @@
 
 #define SII_TIMEOUT_NS (200 * 1000 * 1000ULL) // 200ms
 
+static void ec_sii_rd(ec_slave_t *slave, ec_datagram_t *datagram, uint16_t reg, size_t size)
+{
+    if (slave->station_assigned) {
+        ec_datagram_fprd(datagram, slave->station_address, reg, size);
+        return;
+    }
+    ec_datagram_aprd(datagram, slave->autoinc_address, reg, size);
+}
+
+static void ec_sii_wr(ec_slave_t *slave, ec_datagram_t *datagram, uint16_t reg, size_t size)
+{
+    if (slave->station_assigned) {
+        ec_datagram_fpwr(datagram, slave->station_address, reg, size);
+        return;
+    }
+    ec_datagram_apwr(datagram, slave->autoinc_address, reg, size);
+}
+
 static int ec_sii_assign_master(ec_slave_t *slave, ec_datagram_t *datagram)
 {
     // assign SII to ECAT
-    ec_datagram_apwr(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CFG), 1);
+    ec_sii_wr(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CFG), 1);
     EC_WRITE_U8(datagram->data, 0x00);
     datagram->netdev_idx = slave->netdev_idx;
     return ec_master_queue_ext_datagram(slave->master, datagram, true, true);
@@ -19,7 +37,7 @@ static int ec_sii_assign_master(ec_slave_t *slave, ec_datagram_t *datagram)
 static int esc_sii_assign_pdi(ec_slave_t *slave, ec_datagram_t *datagram)
 {
     // assign SII to PDI
-    ec_datagram_apwr(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CFG), 1);
+    ec_sii_wr(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CFG), 1);
     EC_WRITE_U8(datagram->data, 0x01);
     datagram->netdev_idx = slave->netdev_idx;
     return ec_master_queue_ext_datagram(slave->master, datagram, true, true);
@@ -30,7 +48,7 @@ static int ec_sii_read_dword(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
     uint64_t start_time;
     int ret;
 
-    ec_datagram_apwr(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 4);
+    ec_sii_wr(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 4);
     EC_WRITE_U8(datagram->data, 0x80);         // two address bytes
     EC_WRITE_U8(datagram->data + 1, 0x01);     // read command
     EC_WRITE_U16(datagram->data + 2, woffset); // word offset
@@ -44,7 +62,7 @@ static int ec_sii_read_dword(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
     start_time = jiffies;
 sii_check:
     // read with 4 bytes
-    ec_datagram_aprd(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 10);
+    ec_sii_rd(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 10);
     ec_datagram_zero(datagram);
     datagram->netdev_idx = slave->netdev_idx;
     ret = ec_master_queue_ext_datagram(slave->master, datagram, true, true);
@@ -74,7 +92,7 @@ static int ec_sii_write_word(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
     int ret;
 
     // write with 2 bytes
-    ec_datagram_apwr(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 8);
+    ec_sii_wr(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 8);
     EC_WRITE_U8(datagram->data, 0x81);         // two address bytes + enable write access
     EC_WRITE_U8(datagram->data + 1, 0x02);     // write command
     EC_WRITE_U16(datagram->data + 2, woffset); // word offset
@@ -89,7 +107,7 @@ static int ec_sii_write_word(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
 
     start_time = jiffies;
 sii_check:
-    ec_datagram_aprd(datagram, slave->autoinc_address, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 2);
+    ec_sii_rd(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 2);
     ec_datagram_zero(datagram);
     datagram->netdev_idx = slave->netdev_idx;
     ret = ec_master_queue_ext_datagram(slave->master, datagram, true, true);
@@ -115,7 +133,7 @@ sii_check:
     return 0;
 }
 
-/* SII uses position addressing, including before a station address is assigned. */
+/* Recovery may need to identify a station while its configured address is still zero. */
 int ec_sii_read(ec_master_t *master, uint16_t slave_index, ec_datagram_t *datagram, uint16_t woffset, uint32_t *buf, uint32_t len)
 {
     ec_slave_t *slave;

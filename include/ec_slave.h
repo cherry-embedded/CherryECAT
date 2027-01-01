@@ -62,6 +62,7 @@ typedef struct ec_slave {
     ec_master_t *master; /**< Master owning the slave. */
     uint8_t netdev_idx;  /**< Index of device the slave responds on. */
 
+    bool station_assigned;    /**< Fixed address confirmed, including after recovery. */
     uint16_t autoinc_address; /**< Auto-increment address. */
     uint16_t station_address; /**< Configured station address. */
     uint16_t alias_address;   /**< alias address. */

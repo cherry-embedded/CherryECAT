@@ -151,6 +151,11 @@ void ec_master_cmd_master(ec_master_t *master)
     }
 
     EC_LOG_RAW("  Slaves: %u\n", master->slave_count);
+    flags = ec_osal_enter_critical_section();
+    ec_master_stats_t stats = master->stats;
+    ec_osal_leave_critical_section(flags);
+    EC_LOG_RAW("  Datagram timeouts: %u, unmatched: %u, corrupted frames: %u\n",
+               stats.timeouts, stats.unmatched, stats.corrupted);
     EC_LOG_RAW("  Ethernet net devices:\n");
 
     for (dev_idx = EC_NETDEV_MAIN; dev_idx < CONFIG_EC_MAX_NETDEVS; dev_idx++) {
@@ -539,6 +544,16 @@ int ethercat(int argc, const char **argv)
             goto out;
         }
 
+        master_config.cycle_time = atoi(argv[2]) * 1000; // ns
+#if CONFIG_EC_MAX_NETDEVS == 2
+        master_config.dc_sync_with_dc_ref_enable = false;
+#else
+        master_config.dc_sync_with_dc_ref_enable = true; // enable DC sync with dc reference clock
+#endif
+        // Keep a 20% phase gap by advancing the master or delaying slave SYNC0.
+        int32_t shift_time = master_config.cycle_time / 5;
+        master_config.shift_time = master_config.dc_sync_with_dc_ref_enable ? shift_time : 0;
+
         for (uint32_t i = 0; i < global_cmd_master->slave_count; i++) {
             ret = ec_master_find_slave_sync_info(global_cmd_master->slaves[i].sii.vendor_id,
                                                  global_cmd_master->slaves[i].sii.product_code,
@@ -554,10 +569,10 @@ int ethercat(int argc, const char **argv)
                 goto out;
             }
 
-            slave_config[i].dc_assign_activate = 0x300;
+            slave_config[i].dc_assign_activate = global_cmd_master->slaves[i].base_dc_supported ? 0x300 : 0;
 
-            slave_config[i].dc_sync[0].cycle_time = atoi(argv[2]) * 1000;
-            slave_config[i].dc_sync[0].shift_time = 0;
+            slave_config[i].dc_sync[0].cycle_time = master_config.cycle_time;
+            slave_config[i].dc_sync[0].shift_time = master_config.dc_sync_with_dc_ref_enable ? 0 : shift_time;
             slave_config[i].dc_sync[1].cycle_time = 0;
             slave_config[i].dc_sync[1].shift_time = 0;
             slave_config[i].pdo_callback = ec_pdo_callback;
@@ -565,9 +580,6 @@ int ethercat(int argc, const char **argv)
             global_cmd_master->slaves[i].config = &slave_config[i];
         }
 
-        master_config.cycle_time = atoi(argv[2]) * 1000;            // cycle time in ns
-        master_config.shift_time = master_config.cycle_time * 0.2f; // master send phase: 20% of a cycle before SYNC0
-        master_config.dc_sync_with_dc_ref_enable = true;            // enable DC sync with dc reference clock
         ret = ec_master_start(global_cmd_master, &master_config);
         if (ret != 0) {
             EC_LOG_ERR("Failed to start master: %d\n", ret);

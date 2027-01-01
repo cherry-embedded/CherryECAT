@@ -36,7 +36,7 @@ CherryECAT 是一个小而美的、高实时性、低抖动的 EtherCAT 主机�
 - **PDO 周期 >= 125us**
 - **DC 抖动 ~ 3us (实际数值受主站硬件和从站硬件影响)**
 - **支持多周期（每个从站可以使用不同的成比例的周期）**
-- **支持备份冗余(TODO)**
+- **支持备份冗余**
 - 支持 ethercat 命令行交互，参考 IgH
 
 下图展示 dc 抖动 ~ 3us （hpm6800evk + flash_xip）:
@@ -71,6 +71,7 @@ CherryECAT 是一个小而美的、高实时性、低抖动的 EtherCAT 主机�
 ![ethercat](docs/assets/ethercat9.png)
 ![ethercat](docs/assets/ethercat10.png)
 ![ethercat](docs/assets/ethercat11.png)
+![ethercat](docs/assets/ethercat12.png)
 
 ## 工具
 
