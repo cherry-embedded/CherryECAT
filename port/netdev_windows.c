@@ -76,7 +76,7 @@ static unsigned __stdcall tx_thread(void *unused)
 
         struct tx_frame *frame = &tx_ring[tail];
         AcquireSRWLockExclusive(&pcap_lock);
-        uint64_t start = jiffies;
+        uint64_t start = ec_jiffies;
         uint64_t delay = start - frame->queued_ns;
         if (delay > tx_stats.max_queue_ns)
             tx_stats.max_queue_ns = delay;
@@ -85,7 +85,7 @@ static unsigned __stdcall tx_thread(void *unused)
             tx_stats.expired++;
         } else {
             int ret = pcap_sendpacket(capture, frame->data, frame->size);
-            uint64_t elapsed = jiffies - start;
+            uint64_t elapsed = ec_jiffies - start;
             ReleaseSRWLockExclusive(&pcap_lock);
             if (elapsed > tx_stats.max_send_ns)
                 tx_stats.max_send_ns = elapsed;
@@ -144,7 +144,7 @@ static int enqueue_tx(uint32_t size)
     struct tx_frame *frame = &tx_ring[head];
     memcpy(frame->data, tx, size);
     frame->size = size;
-    frame->queued_ns = jiffies;
+    frame->queued_ns = ec_jiffies;
     frame->deadline_ns = cycle_start_ns + period_ns;
     atomic_store_explicit(&tx_head, next, memory_order_release);
     SetEvent(tx_ready);
@@ -395,9 +395,9 @@ static unsigned __stdcall cycle_thread(void *unused)
     if (!timer)
         timer = CreateWaitableTimer(NULL, FALSE, NULL);
     HANDLE events[] = { stop_event, timer };
-    uint64_t deadline = jiffies + period_ns;
+    uint64_t deadline = ec_jiffies + period_ns;
     for (;;) {
-        uint64_t now = jiffies;
+        uint64_t now = ec_jiffies;
         // Avoid scheduler wakeups entirely for short cycles.
         if (timer && deadline > now + spin_ns) {
             LARGE_INTEGER due;
@@ -406,7 +406,7 @@ static unsigned __stdcall cycle_thread(void *unused)
                 WaitForMultipleObjects(2, events, FALSE, INFINITE) == WAIT_OBJECT_0)
                 break;
         }
-        while (!atomic_load_explicit(&stopping, memory_order_relaxed) && jiffies < deadline)
+        while (!atomic_load_explicit(&stopping, memory_order_relaxed) && ec_jiffies < deadline)
             YieldProcessor();
         if (atomic_load_explicit(&stopping, memory_order_relaxed))
             break;
@@ -421,7 +421,7 @@ static unsigned __stdcall cycle_thread(void *unused)
 
         // Apply DC correction and skip missed slots instead of sending bursts.
         deadline += period_ns;
-        now = jiffies;
+        now = ec_jiffies;
         if (now >= deadline) {
             uint64_t missed = (now - deadline) / period_ns + 1;
             deadline += missed * period_ns;

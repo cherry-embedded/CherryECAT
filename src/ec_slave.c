@@ -144,7 +144,7 @@ static int ec_slave_state_clear_ack_error(ec_slave_t *slave, ec_slave_state_t re
 
     datagram = &slave->master->main_datagram;
 
-    start_time = jiffies;
+    start_time = ec_jiffies;
 
     ec_datagram_fprd(datagram, slave->station_address, ESCREG_OF(ESCREG->AL_STAT_CODE), 2);
     ec_datagram_zero(datagram);
@@ -190,7 +190,7 @@ repeat_check:
             return -EC_ERR_ALERR;
         }
     } else {
-        if ((jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
+        if ((ec_jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
             return -EC_ERR_TIMEOUT;
         }
         goto repeat_check;
@@ -216,7 +216,7 @@ static int ec_slave_state_change(ec_slave_t *slave, ec_slave_state_t requested_s
     datagram = &slave->master->main_datagram;
 
     old_state = slave->current_state;
-    start_time = jiffies;
+    start_time = ec_jiffies;
 
     ec_datagram_fpwr(datagram, slave->station_address, ESCREG_OF(ESCREG->AL_CTRL), 2);
     EC_WRITE_U16(datagram->data, requested_state);
@@ -247,7 +247,7 @@ repeat_check:
             return ec_slave_state_clear_ack_error(slave, requested_state);
         } else {
             old_state = slave->current_state;
-            if ((jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
+            if ((ec_jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
                 return -EC_ERR_TIMEOUT;
             }
             goto repeat_check;
@@ -255,7 +255,7 @@ repeat_check:
     }
 
     // still in old state
-    if ((jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
+    if ((ec_jiffies - start_time) > ec_slave_state_change_timeout_ns(slave->current_state, requested_state)) {
         return -EC_ERR_TIMEOUT;
     }
     goto repeat_check;
@@ -946,7 +946,7 @@ void ec_slaves_scanning(ec_master_t *master)
 
         ec_master_clear_slaves(master);
 
-        scan_jiffies = jiffies;
+        scan_jiffies = ec_jiffies;
 
         if (!total) {
             step = 1;
@@ -1214,7 +1214,7 @@ void ec_slaves_scanning(ec_master_t *master)
             step = 16;
             goto mutex_unlock;
         }
-        EC_LOG_INFO("Bus scanning completed in %u ms\n", (unsigned int)((jiffies - scan_jiffies) / 1000000));
+        EC_LOG_INFO("Bus scanning completed in %u ms\n", (unsigned int)((ec_jiffies - scan_jiffies) / 1000000));
         master->scan_done = true;
 
     mutex_unlock:

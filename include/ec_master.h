@@ -135,7 +135,6 @@ static inline bool ec_master_link_up(const ec_master_t *master)
 }
 
 int ec_master_init(ec_master_t *master, uint8_t master_index);
-void ec_master_deinit(ec_master_t *master);
 int ec_master_start(ec_master_t *master, ec_master_config_t *config);
 int ec_master_stop(ec_master_t *master);
 int ec_master_queue_ext_datagram(ec_master_t *master, ec_datagram_t *datagram, bool wakep_poll, bool waiter);

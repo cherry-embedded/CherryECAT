@@ -128,7 +128,7 @@ EC_FAST_CODE_SECTION void ec_master_send_datagrams(ec_master_t *master, uint8_t 
         EC_LOG_DBG("frame size: %u\n", cur_data - frame_data);
 
         // send frame
-        jiffies_sent = jiffies;
+        jiffies_sent = ec_jiffies;
         if (time_offset) {
             if (master->dc_ref_sync_datagram.data_size == 8) {
                 EC_WRITE_U64(frame_data + time_offset, jiffies_sent);
@@ -178,7 +178,7 @@ EC_FAST_CODE_SECTION void ec_master_receive_datagrams(ec_master_t *master,
         goto corrupted;
     }
 
-    jiffies_received = jiffies;
+    jiffies_received = ec_jiffies;
     cur_data = frame_data + EC_FRAME_HEADER_SIZE;
     size = frame_size + EC_FRAME_HEADER_SIZE;
 
@@ -265,7 +265,7 @@ EC_FAST_CODE_SECTION void ec_master_send(ec_master_t *master)
         if (datagram->state != EC_DATAGRAM_SENT)
             continue;
 
-        if ((jiffies - datagram->jiffies_sent) > EC_DATAGRAM_TIMEOUT_NS) {
+        if ((ec_jiffies - datagram->jiffies_sent) > EC_DATAGRAM_TIMEOUT_NS) {
             datagram->state = EC_DATAGRAM_TIMED_OUT;
             ec_master_unqueue_datagram(master, datagram);
             master->stats.timeouts++;
@@ -368,7 +368,7 @@ static void ec_master_nonperiod_thread(void *argument)
 
     while (1) {
         ec_osal_sem_take(master->nonperiod_sem, EC_OSAL_WAITING_FOREVER);
-        poll_start = jiffies;
+        poll_start = ec_jiffies;
 
         do {
             flags = ec_osal_enter_critical_section();
@@ -377,10 +377,10 @@ static void ec_master_nonperiod_thread(void *argument)
             queue_pending = !ec_dlist_isempty(&master->datagram_queue);
             ec_osal_leave_critical_section(flags);
 
-            if (queue_pending && (jiffies - poll_start >= EC_NONPERIOD_POLL_BUDGET_NS)) {
+            if (queue_pending && (ec_jiffies - poll_start >= EC_NONPERIOD_POLL_BUDGET_NS)) {
                 // Block briefly so link polling and lower-priority threads can run.
                 ec_osal_msleep(1);
-                poll_start = jiffies;
+                poll_start = ec_jiffies;
             }
         } while (queue_pending);
 
@@ -439,6 +439,8 @@ int ec_master_init(ec_master_t *master, uint8_t master_index)
         return -1;
     }
 
+    ec_master_enter_idle(master);
+
     master->scan_thread = ec_osal_thread_create("ec_scan", CONFIG_EC_SCAN_STACKSIZE, CONFIG_EC_SCAN_PRIO, ec_master_scan_thread, master);
     if (!master->scan_thread) {
         return -1;
@@ -451,14 +453,7 @@ int ec_master_init(ec_master_t *master, uint8_t master_index)
 
     ec_osal_timer_start(master->linkdetect_timer);
 
-    ec_master_enter_idle(master);
-
     return 0;
-}
-
-void ec_master_deinit(ec_master_t *master)
-{
-    (void)master;
 }
 
 int ec_master_start(ec_master_t *master, ec_master_config_t *config)

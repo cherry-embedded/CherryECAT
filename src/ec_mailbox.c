@@ -60,7 +60,7 @@ int ec_mailbox_read_status(ec_master_t *master,
 
     slave = &master->slaves[slave_index];
 
-    start_time = jiffies;
+    start_time = ec_jiffies;
 
 check_again:
     ec_datagram_fprd(datagram, slave->station_address, ESCREG_OF(ESCREG->SYNCM[EC_SM_INDEX_MBX_READ]), 8);
@@ -72,7 +72,7 @@ check_again:
     }
 
     if (!(EC_READ_U8(datagram->data + 5) & ESC_SYNCM_STATUS_MBX_MODE_MASK)) {
-        if ((jiffies - start_time) > timeout_ns) {
+        if ((ec_jiffies - start_time) > timeout_ns) {
             return -EC_ERR_MBOX_EMPTY;
         }
         goto check_again;

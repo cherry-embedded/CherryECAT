@@ -20,7 +20,7 @@ EC_FAST_CODE_SECTION void ec_netdev_update_stats(ec_netdev_t *netdev)
 {
     unsigned int i;
 
-    if ((jiffies - netdev->stats.last_jiffies) < 1000000000ULL) {
+    if ((ec_jiffies - netdev->stats.last_jiffies) < 1000000000ULL) {
         return;
     }
 
@@ -54,7 +54,7 @@ EC_FAST_CODE_SECTION void ec_netdev_update_stats(ec_netdev_t *netdev)
     netdev->stats.last_tx_bytes = netdev->stats.tx_bytes;
     netdev->stats.last_rx_bytes = netdev->stats.rx_bytes;
     netdev->stats.loss_count = loss;
-    netdev->stats.last_jiffies = jiffies;
+    netdev->stats.last_jiffies = ec_jiffies;
 }
 
 ec_netdev_t *ec_netdev_init(uint8_t netdev_index)

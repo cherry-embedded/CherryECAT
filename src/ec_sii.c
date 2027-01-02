@@ -59,7 +59,7 @@ static int ec_sii_read_dword(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
         return ret;
     }
 
-    start_time = jiffies;
+    start_time = ec_jiffies;
 sii_check:
     // read with 4 bytes
     ec_sii_rd(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 10);
@@ -75,7 +75,7 @@ sii_check:
     }
 
     if (EC_READ_U16(datagram->data) & ESC_EEPROM_CTRL_STAT_BUSY_MASK) {
-        if ((jiffies - start_time) > SII_TIMEOUT_NS) {
+        if ((ec_jiffies - start_time) > SII_TIMEOUT_NS) {
             return -EC_ERR_TIMEOUT;
         }
         goto sii_check;
@@ -105,7 +105,7 @@ static int ec_sii_write_word(ec_slave_t *slave, ec_datagram_t *datagram, uint16_
         return ret;
     }
 
-    start_time = jiffies;
+    start_time = ec_jiffies;
 sii_check:
     ec_sii_rd(slave, datagram, ESCREG_OF(ESCREG->EEPROM_CTRL_STAT), 2);
     ec_datagram_zero(datagram);
@@ -120,7 +120,7 @@ sii_check:
     }
 
     if (EC_READ_U16(datagram->data) & ESC_EEPROM_CTRL_STAT_BUSY_MASK) {
-        if ((jiffies - start_time) > SII_TIMEOUT_NS) {
+        if ((ec_jiffies - start_time) > SII_TIMEOUT_NS) {
             return -EC_ERR_TIMEOUT;
         }
         goto sii_check;
