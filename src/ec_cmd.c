@@ -125,11 +125,31 @@ static const char *ec_port_desc_string(uint8_t desc)
     }
 }
 
+static void ec_cmd_print_rates(const int32_t *rates, bool bytes)
+{
+    for (unsigned int i = 0; i < EC_RATE_COUNT; i++) {
+        if (i) {
+            EC_LOG_RAW(" ");
+        }
+
+        if (bytes) {
+            /* Convert bytes/s to tenths of a KiB/s before rounding. */
+            uint32_t tenths = ((uint64_t)rates[i] * 10 + 512) / 1024;
+            EC_LOG_RAW("%6u.%u", tenths / 10, tenths % 10);
+        } else {
+            /* Frame and loss rates are scaled by 1000. Loss can be negative. */
+            int32_t rate = rates[i];
+            int32_t frames = rate / 1000;
+            int32_t rem = rate % 1000;
+            EC_LOG_RAW("%8d", frames + (rem >= 500) - (rem <= -500));
+        }
+    }
+}
+
 void ec_master_cmd_master(ec_master_t *master)
 {
-    unsigned int dev_idx, j;
+    unsigned int dev_idx;
     uint64_t lost;
-    int colwidth = 8;
     ec_netdev_stats_t netdev_stats;
     uintptr_t flags;
 
@@ -185,36 +205,16 @@ void ec_master_cmd_master(ec_master_t *master)
         EC_LOG_RAW("      Lost frames: %llu\n", lost);
 
         EC_LOG_RAW("      Tx frame rate [1/s]: ");
-        for (j = 0; j < EC_RATE_COUNT; j++) {
-            EC_LOG_RAW("%*.*f", colwidth, 0, netdev_stats.tx_frame_rates[j] / 1000.0);
-            if (j < EC_RATE_COUNT - 1)
-                EC_LOG_RAW(" ");
-        }
+        ec_cmd_print_rates(netdev_stats.tx_frame_rates, false);
         EC_LOG_RAW("\n      Tx rate [KByte/s]:   ");
-        for (j = 0; j < EC_RATE_COUNT; j++) {
-            EC_LOG_RAW("%*.*f", colwidth, 1, netdev_stats.tx_byte_rates[j] / 1024.0);
-            if (j < EC_RATE_COUNT - 1)
-                EC_LOG_RAW(" ");
-        }
+        ec_cmd_print_rates(netdev_stats.tx_byte_rates, true);
         EC_LOG_RAW("\n      Rx frame rate [1/s]: ");
-        for (j = 0; j < EC_RATE_COUNT; j++) {
-            EC_LOG_RAW("%*.*f", colwidth, 0, netdev_stats.rx_frame_rates[j] / 1000.0);
-            if (j < EC_RATE_COUNT - 1)
-                EC_LOG_RAW(" ");
-        }
+        ec_cmd_print_rates(netdev_stats.rx_frame_rates, false);
         EC_LOG_RAW("\n      Rx rate [KByte/s]:   ");
-        for (j = 0; j < EC_RATE_COUNT; j++) {
-            EC_LOG_RAW("%*.*f", colwidth, 1, netdev_stats.rx_byte_rates[j] / 1024.0);
-            if (j < EC_RATE_COUNT - 1)
-                EC_LOG_RAW(" ");
-        }
+        ec_cmd_print_rates(netdev_stats.rx_byte_rates, true);
 
         EC_LOG_RAW("\n      Loss rate [1/s]:     ");
-        for (j = 0; j < EC_RATE_COUNT; j++) {
-            EC_LOG_RAW("%*.*f", colwidth, 0, netdev_stats.loss_rates[j] / 1000.0);
-            if (j < EC_RATE_COUNT - 1)
-                EC_LOG_RAW(" ");
-        }
+        ec_cmd_print_rates(netdev_stats.loss_rates, false);
 
         EC_LOG_RAW("\n");
     }
