@@ -366,7 +366,7 @@ static void ec_master_nonperiod_thread(void *argument)
     uint64_t poll_start;
     bool queue_pending;
 
-    while (1) {
+    while (!ec_osal_thread_should_stop()) {
         ec_osal_sem_take(master->nonperiod_sem, EC_OSAL_WAITING_FOREVER);
         poll_start = ec_jiffies;
 
@@ -394,7 +394,7 @@ static void ec_master_scan_thread(void *argument)
 {
     ec_master_t *master = (ec_master_t *)argument;
 
-    while (1) {
+    while (!ec_osal_thread_should_stop()) {
         ec_slaves_scanning(master);
         ec_osal_msleep(CONFIG_EC_SCAN_INTERVAL_MS);
     }
@@ -424,6 +424,9 @@ int ec_master_init(ec_master_t *master, uint8_t master_index)
     ec_datagram_init(&master->dc_ref_sync_datagram, 8);
     ec_datagram_init(&master->dc_all_sync_datagram, 8);
 
+    if (!master->main_datagram.data || !master->dc_ref_sync_datagram.data || !master->dc_all_sync_datagram.data) {
+        return -EC_ERR_NOMEM;
+    }
     master->scan_lock = ec_osal_mutex_create();
     if (!master->scan_lock) {
         return -1;

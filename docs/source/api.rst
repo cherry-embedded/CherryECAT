@@ -91,16 +91,6 @@ ec_master_init
     * - master_index
       - 主站索引号，从 0 开始
 
-ec_master_deinit
----------------------------
-
-销毁主站对象，暂不支持
-
-.. code-block:: c
-   :linenos:
-
-    void ec_master_deinit(ec_master_t *master);
-
 ec_master_start
 ---------------------------
 

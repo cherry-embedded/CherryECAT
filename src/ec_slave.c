@@ -1033,14 +1033,14 @@ void ec_slaves_scanning(ec_master_t *master)
             slave->base_build = EC_READ_U16(datagram->data + 2);
 
             slave->base_fmmu_count = EC_READ_U8(datagram->data + 4);
-            EC_ASSERT_MSG(slave->base_fmmu_count <= EC_MAX_FMMUS,
-                          "Slave %u FMMU count %u is overflow",
-                          slave->index, slave->base_fmmu_count);
-
             slave->base_sync_count = EC_READ_U8(datagram->data + 5);
-            EC_ASSERT_MSG(slave->base_sync_count <= EC_MAX_SYNC_MANAGERS,
-                          "Slave %u sync managers count %u is overflow",
-                          slave->index, slave->base_fmmu_count);
+            if (slave->base_fmmu_count > EC_MAX_FMMUS || slave->base_sync_count > EC_MAX_SYNC_MANAGERS) {
+                EC_SLAVE_LOG_ERR("Slave %u has unsupported FMMU/SM counts %u/%u\n",
+                                 slave->index, slave->base_fmmu_count, slave->base_sync_count);
+                ret = -EC_ERR_INVAL;
+                step = 7;
+                goto mutex_unlock;
+            }
 
             uint8_t data = EC_READ_U8(datagram->data + 7);
             for (uint8_t i = 0; i < EC_MAX_PORTS; i++) {

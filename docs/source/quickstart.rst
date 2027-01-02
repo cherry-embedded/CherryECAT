@@ -29,6 +29,9 @@
    * - :ref:`platform-windows`
      - ``demo/windows``
      - Windows 原生编译或 WSL 交叉编译
+   * - :ref:`platform-linux`
+     - ``port/linux``
+     - Linux 5.15 内核模块（实验性）
 
 .. _platform-hpmicro:
 
@@ -216,3 +219,106 @@ Windows x64
 .. code-block:: powershell
 
    Remove-Item Env:CHERRYECAT_CPU, Env:CHERRYECAT_SPIN_US
+
+.. _platform-linux:
+
+Linux 内核（实验性）
+---------------------------
+
+编译内核模块
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+以下以 Ubuntu、Linux 5.15 为例，在 CherryECAT 根目录执行。
+根据使用模式选择一个 ``NETDEV`` 值。
+
+.. code-block:: bash
+
+   sudo apt install build-essential linux-headers-$(uname -r) pciutils
+   drv=generic  # 通用模式用 generic，专用模式用 igb、igc 或 r8169
+   make -C port/linux NETDEV="$drv" -j$(nproc)
+   out=port/linux/build/$drv
+   ls "$out"/*.ko
+
+默认使用当前内核的构建目录。编译其他目标内核时，在 ``make`` 命令后加上
+``KDIR=/path/to/kernel/build``。在同一终端中按所选模式加载模块。
+
+通用模式
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+使用 ``drv=generic`` 编译。将 ``enp3s0`` 替换为实际网口名。
+该网口继续使用原驱动，可同时收发普通网络流量。
+
+.. code-block:: bash
+
+   iface=enp3s0
+   sudo ip link set "$iface" up
+   sudo insmod "$out/cherryecat_generic.ko"
+   sudo insmod "$out/cherryecat.ko" ifname="$iface"
+
+专用模式
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+按网卡型号选择驱动编译。Intel I210、I211 使用 ``igb``，Intel I225、I226
+使用 ``igc``，Realtek RTL8168、RTL8169 使用 ``r8169``。
+
+.. warning::
+
+   解绑后该网口由 EtherCAT 独占，无法继续使用 TCP/IP。请勿选择 SSH 或系统管理网口。
+
+将 ``enp3s0`` 替换为实际网口名，确认 PCI 地址、原驱动和路由。
+
+.. code-block:: bash
+
+   iface=enp3s0
+   dev=$(readlink -f "/sys/class/net/$iface/device")
+   bdf=$(basename "$dev")
+   original=$(readlink -f "$dev/driver")
+   lspci -nnk -s "$bdf"
+   ip route
+
+解绑原驱动，按 PCI 地址加载专用驱动。
+
+.. code-block:: bash
+
+   echo "$bdf" | sudo tee "$original/unbind"
+   sudo insmod "$out/cherryecat_$drv.ko" bdf="$bdf"
+   readlink "$dev/driver"
+
+确认输出末尾为所选驱动名（例如 ``cherryecat_igb``）后加载主站。
+
+.. code-block:: bash
+
+   sudo insmod "$out/cherryecat.ko"
+
+若主站未加载成功，需要恢复普通网络，可卸载专用驱动并重新绑定原驱动。
+若专用驱动未加载，跳过第一条命令。
+
+.. code-block:: bash
+
+   sudo rmmod "cherryecat_$drv"
+   echo "$bdf" | sudo tee "$original/bind"
+
+使用主站命令
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+两种模式均在加载主站后自动扫描从站。在仓库根目录使用 ``port/linux/ethercat``
+执行 :doc:`command` 中的命令。脚本通过 ``/dev/cherryecat0`` 发送参数并读取结果。
+
+.. code-block:: bash
+
+   sudo ./port/linux/ethercat help
+   sudo ./port/linux/ethercat master
+   sudo ./port/linux/ethercat slaves -v
+   sudo ./port/linux/ethercat pdos -p 0
+
+确认从站配置和输出安全后再启动。以下示例使用 1000 微秒周期。
+
+.. code-block:: bash
+
+   sudo ./port/linux/ethercat start 1000
+   sudo ./port/linux/ethercat wc
+   sudo ./port/linux/ethercat pdo_read -p 0
+   sudo ./port/linux/ethercat stop
+   sudo ./port/linux/ethercat rescan
+
+``stop`` 只停止周期通信。主站模块不支持卸载，更换模块、网口或模式时需重启系统后重新加载。

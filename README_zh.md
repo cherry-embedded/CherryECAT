@@ -13,7 +13,7 @@ CherryECAT 是一个小而美的、高实时性、低抖动的 EtherCAT 主机�
 
 ## 特性
 
-- **支持运行在 RTOS，windows，linux（todo）平台**（但是为了和后者对比，只推荐实际产品中使用 RTOS 来获得更低的抖动和实时性）
+- **支持运行在 RTOS，Windows，Linux 5.15 内核（实验性）平台**（但是为了和后者对比，只推荐实际产品中使用 RTOS 来获得更低的抖动和实时性）
 - ~ 4K ram，~55K flash（40K 所有特性 + 15K shell cmd, 包含 log）
 - 异步队列式传输（一次传输可以携带多个 datagram）
 - 零拷贝技术：直接使用 enet tx/rx buffer 填充和解析 ethercat 数据

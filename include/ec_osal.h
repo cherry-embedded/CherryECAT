@@ -41,6 +41,11 @@ struct ec_osal_timer {
  * Task with smaller priority value indicates higher task priority
 */
 ec_osal_thread_t ec_osal_thread_create(const char *name, uint32_t stack_size, uint32_t prio, ec_thread_entry_t entry, void *args);
+#ifdef __KERNEL__
+bool ec_osal_thread_should_stop(void);
+#else
+#define ec_osal_thread_should_stop() false
+#endif
 void ec_osal_thread_delete(ec_osal_thread_t thread);
 void ec_osal_thread_suspend(ec_osal_thread_t thread);
 void ec_osal_thread_resume(ec_osal_thread_t thread);
