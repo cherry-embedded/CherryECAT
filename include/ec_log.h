@@ -29,6 +29,7 @@
  * WHITE    37
  */
 
+#ifdef CONFIG_EC_PRINTF_COLOR_ENABLE
 #define ec_master_dbg_log_line(lvl, color_n, fmt, ...)          \
     do {                                                        \
         CONFIG_EC_PRINTF("\033[" #color_n "m[" lvl "/ec_master" \
@@ -44,6 +45,11 @@
         CONFIG_EC_PRINTF(fmt, ##__VA_ARGS__);                  \
         CONFIG_EC_PRINTF("\033[0m");                           \
     } while (0)
+
+#else
+#define ec_master_dbg_log_line(lvl, color_n, fmt, ...) CONFIG_EC_PRINTF("[" lvl "/ec_master] " fmt, ##__VA_ARGS__)
+#define ec_slave_dbg_log_line(lvl, color_n, fmt, ...)  CONFIG_EC_PRINTF("[" lvl "/ec_slave] " fmt, ##__VA_ARGS__)
+#endif
 
 #if (CONFIG_EC_DBG_LEVEL >= EC_DBG_LOG)
 #define EC_LOG_DBG(fmt, ...) ec_master_dbg_log_line("D", 0, fmt, ##__VA_ARGS__)
