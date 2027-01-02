@@ -13,7 +13,7 @@ CherryECAT is a tiny and beautiful, high real-time and low-jitter EtherCAT maste
 
 ## Feature
 
-- **RTOS only, do not support Linux and windows** (designed to contrast with the latter)
+- **Supports RTOS, Windows, and Linux (TODO)** (However, RTOS is recommended for production use due to its superior real-time performance)
 - ~ 4K ram, ~55K flash(40K all features + 15K shell cmd, including log)
 - Asynchronous queue-based transfer (one transfer can carry multiple datagrams)
 - Zero-copy technology: directly use enet tx/rx buffer to fill and parse ethercat data

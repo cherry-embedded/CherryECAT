@@ -836,7 +836,8 @@ EC_FAST_CODE_SECTION void ec_master_period_process(void *arg)
     period_ns = start_time - master->last_start_time;
     master->last_start_time = start_time;
 
-    if (master->perf_enable) {
+    // The first callback after start has no previous period to measure.
+    if (master->perf_enable && master->interval != 0) {
         master->min_period_ns = MIN(period_ns, master->min_period_ns);
         master->max_period_ns = MAX(period_ns, master->max_period_ns);
         master->total_period_ns += period_ns;

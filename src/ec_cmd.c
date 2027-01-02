@@ -659,7 +659,7 @@ int ethercat(int argc, const char **argv)
         if (argc == 3) {
             // ethercat states [state]
             for (uint32_t i = 0; i < global_cmd_master->slave_count; i++) {
-                ec_cmd_slave_state_request(global_cmd_master, i, strtoul(argv[4], NULL, 16));
+                ec_cmd_slave_state_request(global_cmd_master, i, strtoul(argv[2], NULL, 16));
             }
             ret = 0;
             goto out;
@@ -904,7 +904,7 @@ int ethercat(int argc, const char **argv)
         goto out;
     }
 #endif
-    else if (strcmp(argv[1], "perf") == 0) {
+    else if (argc == 3 && strcmp(argv[1], "perf") == 0) {
         if (strcmp(argv[2], "-s") == 0) {
             uintptr_t flags;
 

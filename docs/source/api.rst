@@ -2,6 +2,74 @@ API 手册
 ===========================
 
 
+典型使用流程
+-----------------
+
+- 调用 `ec_master_init` 初始化主站
+- 为每个 slave 配置 config 参数，包括 PDO 映射、DC 同步等， `ec_slave_config_t` 结构体定义如下：
+
+.. code-block:: c
+   :linenos:
+
+    typedef struct {
+        ec_sync_info_t *sync;                           /**< Sync manager configuration. */
+        uint8_t sync_count;                             /**< Number of sync managers. */
+        ec_pdo_callback_t pdo_callback;                 /**< PDO process data callback. */
+        uint16_t dc_assign_activate;                    /**< dc assign control */
+        ec_sync_signal_t dc_sync[EC_SYNC_SIGNAL_COUNT]; /**< DC sync signals. */
+    } ec_slave_config_t;
+
+
+    // 举例从协议栈提供的部分 slave 信息中寻找 sync 信息，并进行配置
+    for (uint32_t i = 0; i < global_cmd_master->slave_count; i++) {
+        ret = ec_master_find_slave_sync_info(global_cmd_master->slaves[i].sii.vendor_id,
+                                              global_cmd_master->slaves[i].sii.product_code,
+                                              global_cmd_master->slaves[i].sii.revision_number,
+                                              motor_mode,
+                                              &slave_config[i].sync,
+                                              &slave_config[i].sync_count);
+        if (ret != 0) {
+            EC_LOG_ERR("Failed to find slave sync info: vendor_id=0x%08x, product_code=0x%08x\n",
+                        global_cmd_master->slaves[i].sii.vendor_id,
+                        global_cmd_master->slaves[i].sii.product_code);
+            return -1;
+        }
+
+        slave_config[i].dc_assign_activate = global_cmd_master->slaves[i].base_dc_supported ? 0x300 : 0;
+
+        slave_config[i].dc_sync[0].cycle_time = atoi(argv[2]) * 1000;
+        slave_config[i].dc_sync[0].shift_time = 0;
+        slave_config[i].dc_sync[1].cycle_time = 0;
+        slave_config[i].dc_sync[1].shift_time = 0;
+        slave_config[i].pdo_callback = ec_pdo_callback;
+
+        global_cmd_master->slaves[i].config = &slave_config[i];
+    }
+
+.. note:: 从站配置在通信期间必须保持有效，可使用全局或静态变量。
+
+- 配置主站 master 相关参数，包括 `cycle_time`、 `shift_time`、 `dc_sync_with_dc_ref_enable` 等
+
+  - `cycle_time` 代表主站定时器的周期，单位为纳秒。
+  - `shift_time` 代表相对于 cycle_time 的提前时间，单位为纳秒，通常设置为 20% 的 cycle_time。 **主站 PDO 处理需要在这个时间内完成**
+  - `dc_sync_with_dc_ref_enable` 代表 DC 同步是与主站时钟同步还是和第一个带有 DC 的从站同步。通常推荐和从站同步。
+
+下图展示了以上参数的关系，和参考从站同步：
+
+.. figure:: cherryecat_dc.svg
+
+- 最后调用 `ec_master_start` 启动周期性传输，如果从站没有扫描就调用则会直接退出。
+
+.. code-block:: c
+   :linenos:
+
+        master_config.cycle_time = atoi(argv[2]) * 1000;            // cycle time in ns
+        master_config.shift_time = master_config.cycle_time * 0.2f; // master send phase: 20% of a cycle before SYNC0
+        master_config.dc_sync_with_dc_ref_enable = true;            // enable DC sync with dc reference clock
+        ret = ec_master_start(global_cmd_master, &master_config);
+
+- PDO 数据统一在配置的 ``pdo_callback`` 中处理：从 ``input`` 读取输入，向 ``output`` 写入下一周期的输出，长度分别为 ``slave->idata_size`` 和 ``slave->odata_size``。回调不能阻塞，应用应在回调中读写 PDO。诊断命令 ``pdo_read -p <idx>`` 直接读取 PDO 映射地址，打印期间数据仍可能随通信周期更新。
+
 ec_master_init
 ---------------------------
 
@@ -191,13 +259,13 @@ ec_foe_write
 .. code-block:: c
    :linenos:
 
-  int ec_foe_write(ec_master_t *master,
-                  uint16_t slave_index,
-                  const char *filename,
-                  uint32_t password,
-                  const void *buf,
-                  uint32_t size,
-                  foe_write_read_hook_t write_hook);
+   int ec_foe_write(ec_master_t *master,
+                   uint16_t slave_index,
+                   const char *filename,
+                   uint32_t password,
+                   const void *buf,
+                   uint32_t size,
+                   foe_write_read_hook_t write_hook);
 
 .. list-table::
     :widths: 10 10
@@ -230,14 +298,14 @@ ec_foe_read
 .. code-block:: c
    :linenos:
 
-  int ec_foe_read(ec_master_t *master,
-                  uint16_t slave_index,
-                  const char *filename,
-                  uint32_t password,
-                  void *buf,
-                  uint32_t maxsize,
-                  uint32_t *size,
-                  foe_write_read_hook_t read_hook);
+   int ec_foe_read(ec_master_t *master,
+                   uint16_t slave_index,
+                   const char *filename,
+                   uint32_t password,
+                   void *buf,
+                   uint32_t maxsize,
+                   uint32_t *size,
+                   foe_write_read_hook_t read_hook);
 
 .. list-table::
     :widths: 10 10

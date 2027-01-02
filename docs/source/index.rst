@@ -12,6 +12,8 @@ CherryECAT 是一个小而美的、高实时性、低抖动 EtherCAT 主机协�
    :maxdepth: 1
 
    quickstart
+   command
+   slave_demo
    api
    ethercat
    version

@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v6
 
       - name: Install dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
@@ -34,3 +34,25 @@ jobs:
           export GNURISCV_TOOLCHAIN_PATH=~/rv32imac_zicsr_zifencei_multilib_b_ext-linux
           export HPM_SDK_TOOLCHAIN_VARIANT=
           cmake -S . -B build -GNinja -DBOARD=hpm6800evk -DCMAKE_BUILD_TYPE=flash_xip -DEXTRA_C_FLAGS="-Werror";cmake --build build
+
+  build_windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install MinGW-w64 and CMake
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+
+      - name: Build Windows x64 demo and timer benchmark
+        shell: msys2 {0}
+        run: |
+          cmake -S demo/windows -B build/windows -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/windows --target cherryecat timer_bench

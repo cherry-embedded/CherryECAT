@@ -1,184 +1,218 @@
 快速入门
 ===========================
 
-本节主要介绍如何使用 CherryECAT。当前我们推荐在以下开发板中使用 CherryECAT。
+先选择运行 CherryECAT 主站的平台，编译并启动对应的示例。进入主站 Shell 后，
+参照 :doc:`command` 检查总线，再按所连接的从站选择 :doc:`slave_demo`。
 
-- HPMicro 系列开发板
-- RT-Thread Titan、 etherkit、RuiQing 开发板
+支持的平台
+---------------------------
 
-ethercat 命令行
------------------
+.. list-table::
+   :header-rows: 1
+   :widths: 25 28 47
 
-我们提供了一个简单的命令行工具 `ethercat` 用于测试 CherryECAT 功能。为了方便使用过 IgH 的 linux 用户过渡，格式部分参考的是 IgH。
+   * - 主站平台
+     - 示例目录
+     - 使用方式
+   * - :ref:`platform-hpmicro`
+     - ``demo/hpmicro``
+     - HPM SDK、FreeRTOS 和串口 Shell
+   * - :ref:`platform-renesas`
+     - ``demo/renesas``
+     - RA8T2 和 RZ/N2L 板级工程
+   * - :ref:`platform-stm32h7`
+     - ``demo/stm32h7``
+     - STM32H7 独立工程
+   * - :ref:`platform-rtthread`
+     - ``demo/rtthread``
+     - 集成到已有的 RT-Thread BSP
+   * - :ref:`platform-windows`
+     - ``demo/windows``
+     - Windows 原生编译或 WSL 交叉编译
 
-- **ethercat start**: 启动主站 PDO 定时器，切换所有 slaves 到 OP 状态，后续参数依次为主站定时器周期（单位微秒）和 CIA402 模式（可选，默认为 0），支持的 CIA402 模式有：
+.. _platform-hpmicro:
 
-.. code-block:: c
-   :linenos:
+HPMicro
+---------------------------
 
-    #define EC_CIA402_OPERATION_MODE_NO_MODE 0x00
-    #define EC_CIA402_OPERATION_MODE_CSP     0x01
-    #define EC_CIA402_OPERATION_MODE_CSV     0x02
-    #define EC_CIA402_OPERATION_MODE_CSP_CSV 0x03
-    #define EC_CIA402_OPERATION_MODE_CST     0x04
-    #define EC_CIA402_OPERATION_MODE_HOME    0x05
+以 HPM6800EVK 为例，在 Linux 命令行使用 CMake 和 Ninja 构建。
+仓库 CI 使用 `HPM SDK v1.13.0 <https://github.com/hpmicro/hpm_sdk/tree/v1.13.0>`_
+和 `RISC-V GNU 工具链 <https://github.com/hpmicro/riscv-gnu-toolchain/releases/tag/2023.10.18>`_。
+准备好 SDK、工具链和 Python 3 后，从 CherryECAT 仓库根目录执行以下命令。
+将两个路径替换为本机的 SDK 根目录和工具链根目录。
 
-- **ethercat stop**: 停止主站 PDO 定时器，切换所有 slaves 到 PREOP 状态
-- **ethercat master**: 用于查看主站状态，数据统计等信息
-- **ethercat rescan**: 重新扫描总线
-- **ethercat slaves**: 查看从站信息，使用 `-p` 参数选择指定从站，使用 `-v` 参数查看详细信息
-- **ethercat pdos**: 查看 PDO 映射信息，使用 `-p` 参数选择指定从站
-- **ethercat states**: 请求从站状态转换， 使用 `-p` 参数选择指定从站，状态需要从 `ec_slave_state_t` 枚举中选择并以十六进制输入
-- **ethercat pdo_read -p <idx>**: 读取指定从站的输入和输出 PDO 十六进制数据，索引从 0 开始。需先启动主站，命令直接从 PDO 映射地址分别打印输出 RxPDO 和输入 TxPDO，不复制到临时缓冲区。
-- **ethercat coe_read**: 通过 CoE 读取 SDO, 使用 `-p` 参数选择指定从站，后续参数依次为 index, subindex, 如果忽略 subindex 则使用 sdo complete 模式
-- **ethercat coe_write**: 通过 CoE 写入 SDO，使用 `-p` 参数选择指定从站，后续参数依次为 index, subindex, data，不使用 sdo complete 模式
-- **ethercat foe_read**: 通过 FoE 读取文件, 使用 `-p` 参数选择指定从站，后续参数依次为 filename, pwd 和 16进制数组，数组从低位到高位输入
-- **ethercat foe_write**: 通过 FoE 写入文件，使用 `-p` 参数选择指定从站，后续参数依次为 filename, pwd 和 16进制数组，数组从低位到高位输入
-- **ethercat eoe_start**: 启动 EoE 功能
-- **ethercat eoe_stats**: 查看 EoE 统计信息
-- **ethercat sii_read**: 读取 SII 数据， 使用 `-p` 参数选择指定从站
-- **ethercat sii_write**: 写入 SII 数据， 使用 `-p` 参数选择指定从站
-- **ethercat wc**: 查看主站工作计数器
-- **ethercat perf**: 性能测试， 使用 `-s` 参数开始，使用 `-v` 参数查看测试结果，使用 `-d` 参数停止测试
+.. code-block:: bash
 
-典型使用流程
------------------
+   sudo apt install cmake ninja-build python3-pip
+   export HPM_SDK_BASE="$HOME/hpm_sdk"
+   export GNURISCV_TOOLCHAIN_PATH="$HOME/rv32imac_zicsr_zifencei_multilib_b_ext-linux"
+   export HPM_SDK_TOOLCHAIN_VARIANT=
+   python3 -m pip install -r "$HPM_SDK_BASE/scripts/requirements.txt"
 
-- 调用 `ec_master_init` 初始化主站
-- 为每个 slave 配置 config 参数，包括 PDO 映射、DC 同步等， `ec_slave_config_t` 结构体定义如下：
+   cmake -S demo/hpmicro -B demo/hpmicro/build -G Ninja \
+       -DBOARD=hpm6800evk -DCMAKE_BUILD_TYPE=flash_xip
+   cmake --build demo/hpmicro/build -j
 
-.. code-block:: c
-   :linenos:
+输出文件位于 ``demo/hpmicro/build/output/``，包括 ``demo.elf`` 和 ``demo.bin``。
+将固件烧录到开发板，连接从站和调试串口。复位后，在串口 Shell 中输入
+``ethercat help`` 查看命令。
 
-    typedef struct {
-        ec_sync_info_t *sync;                           /**< Sync manager configuration. */
-        uint8_t sync_count;                             /**< Number of sync managers. */
-        ec_pdo_callback_t pdo_callback;                 /**< PDO process data callback. */
-        uint16_t dc_assign_activate;                    /**< dc assign control */
-        ec_sync_signal_t dc_sync[EC_SYNC_SIGNAL_COUNT]; /**< DC sync signals. */
-    } ec_slave_config_t;
+.. _platform-renesas:
 
+Renesas
+---------------------------
 
-    // 举例从协议栈提供的部分 slave 信息中寻找 sync 信息，并进行配置
-    for (uint32_t i = 0; i < global_cmd_master->slave_count; i++) {
-        ret = ec_master_find_slave_sync_info(global_cmd_master->slaves[i].sii.vendor_id,
-                                              global_cmd_master->slaves[i].sii.product_code,
-                                              global_cmd_master->slaves[i].sii.revision_number,
-                                              motor_mode,
-                                              &slave_config[i].sync,
-                                              &slave_config[i].sync_count);
-        if (ret != 0) {
-            EC_LOG_ERR("Failed to find slave sync info: vendor_id=0x%08x, product_code=0x%08x\n",
-                        global_cmd_master->slaves[i].sii.vendor_id,
-                        global_cmd_master->slaves[i].sii.product_code);
-            return -1;
-        }
+按开发板选择工程，参照对应仓库的说明配置、编译和下载固件。
 
-        slave_config[i].dc_assign_activate = 0x300;
+- `RA8T2 CPK <https://github.com/sakumisu/cherryecat_cpk_ra8t2>`_
+- `RZ/N2L EtherKit <https://github.com/RT-Thread-Studio/sdk-bsp-rzn2l-etherkit/tree/master/projects/etherkit_ethercat_cherryecat>`_
 
-        slave_config[i].dc_sync[0].cycle_time = atoi(argv[1]) * 1000;
-        slave_config[i].dc_sync[0].shift_time = 0;
-        slave_config[i].dc_sync[1].cycle_time = 0;
-        slave_config[i].dc_sync[1].shift_time = 0;
-        slave_config[i].pdo_callback = ec_pdo_callback;
+.. _platform-stm32h7:
 
-        global_cmd_master->slaves[i].config = &slave_config[i];
-    }
+STM32H7
+---------------------------
 
-.. note:: 定义的 config 变量需要是全局变量
+使用 `CherryECAT STM32H7 工程 <https://github.com/sakumisu/cherryecat_stm32h7>`_，
+克隆时一并拉取子模块。
 
-- 配置主站 master 相关参数，包括 `cycle_time`、 `shift_time`、 `dc_sync_with_dc_ref_enable` 等
+.. code-block:: bash
 
-  - `cycle_time` 代表主站定时器的周期，单位为纳秒。
-  - `shift_time` 代表相对于 cycle_time 的提前时间，单位为纳秒，通常设置为 20% 的 cycle_time。 **主站 PDO 处理需要在这个时间内完成**
-  - `dc_sync_with_dc_ref_enable` 代表 DC 同步是与主站时钟同步还是和第一个带有 DC 的从站同步。通常推荐和从站同步。
+   git clone --recursive https://github.com/sakumisu/cherryecat_stm32h7.git
 
-下图展示了以上参数的关系，和参考从站同步：
+按工程说明编译和下载固件。移植到其他板卡时，参照 ``demo/stm32h7/README.md``
+检查 ETH HAL 接口、DMA 缓冲区布局和 MPU 配置。
 
-.. figure:: cherryecat_dc.svg
+.. _platform-rtthread:
 
-- 最后调用 `ec_master_start` 启动周期性传输，如果从站没有扫描就调用则会直接退出。
+RT-Thread
+---------------------------
 
-.. code-block:: c
-   :linenos:
+``demo/rtthread/cherryecat_main.c`` 提供应用入口，需配合目标板的 BSP 和网卡驱动使用。
+在 BSP 中集成 CherryECAT 并添加该文件，启用 FinSH 的 MSH 功能后，按 BSP 的流程编译和下载。
+应用初始化时会创建主站并注册 ``ethercat`` 命令。
 
-        master_config.cycle_time = atoi(argv[2]) * 1000;            // cycle time in ns
-        master_config.shift_time = master_config.cycle_time * 0.2f; // master send phase: 20% of a cycle before SYNC0
-        master_config.dc_sync_with_dc_ref_enable = true;            // enable DC sync with dc reference clock
-        ret = ec_master_start(global_cmd_master, &master_config);
+.. _platform-windows:
 
-- PDO 数据统一在配置的 ``pdo_callback`` 中处理：从 ``input`` 读取输入，向 ``output`` 写入下一周期的输出，长度分别为 ``slave->idata_size`` 和 ``slave->odata_size``。回调不能阻塞，应用应在回调中读写 PDO。诊断命令 ``pdo_read -p <idx>`` 直接读取 PDO 映射地址，打印期间数据仍可能随通信周期更新。
+Windows x64
+---------------------------
 
-HPMicro IO 示例
------------------------
+``demo/windows`` 提供 Windows x64 主站示例，使用 Win32 和 Npcap，支持一个主站和一块物理以太网卡。
+可以在 Windows 上直接编译，也可以在 WSL 中交叉编译。两种方式生成的程序都运行在 Windows 上。
 
-示例支持 HPM IO 从站（VID ``0x0048504D``，PID ``0x00000001`` / ``0x00000002`` / ``0x00000005``）。命令如下：
+准备环境
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. code-block:: text
+在 Windows 上安装 `Npcap <https://npcap.com/#download>`_，安装时勾选
+``Install Npcap in WinPcap API-compatible Mode``，使程序可以找到 ``wpcap.dll``。
+如果启用了仅管理员访问，请在管理员终端中运行主站。
 
-    ethercat start 1000
-    ethercat pdo_read -p 0
-    ethercat stop
+首次配置时，CMake 自动下载 Npcap SDK 1.15，校验 SHA256 后解压到构建目录的
+``_deps/npcap-src``，后续构建复用该目录。运行主站所需的 Npcap 驱动仍需在 Windows 上安装。
 
-HPMicro demo 的 ``ec_pdo_callback`` 在 IO 从站处于 OP 时，将 32 位输入值复制到输出，
+离线编译时，可通过 ``-DNPCAP_SDK=<本地路径>`` 或环境变量 ``NPCAP_SDK`` 指定包含
+``Include/pcap.h`` 和 ``Lib/x64/wpcap.lib`` 的 SDK 根目录。
+若之前指定过路径，取消该环境变量并在配置命令中添加 ``-UNPCAP_SDK`` 即可恢复自动下载。
 
-核心处理如下：
+已有可执行文件的用户可以直接跳到 :ref:`windows-adapter`。
 
-.. code-block:: c
+以下两种方式任选其一，均从 CherryECAT 仓库根目录开始执行。
 
-    uint32_t value = EC_READ_U32(input);
-    EC_WRITE_U32(output, value);
+方式一：Windows 原生编译
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
-如果需要测试固定输出，可将 IO 分支的上述处理替换为：
+安装 CMake 和 64 位 MinGW-w64，确保在 PowerShell 中可以执行 ``gcc`` 和 ``mingw32-make``。
+输出目录为 ``demo/windows/build``。
 
-.. code-block:: c
+.. code-block:: powershell
 
-    EC_WRITE_U32(output, 0x00000001U);
+   cmake -S demo/windows -B demo/windows/build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+   cmake --build demo/windows/build -j
+   cd demo/windows/build
+   .\cherryecat.exe --list
 
-重新编译运行后，通过 ``ethercat pdo_read -p 0`` 查看输出区，固定值 1 的字节序列为
-``01 00 00 00``。``output`` 为主站发送给从站的数据，``input`` 为从站返回给主站的数据。
+方式二：WSL 交叉编译
+^^^^^^^^^^^^^^^^^^^^^^^^^
 
-HPMicro CIA402 电机示例
------------------------
+以 Ubuntu 为例，在 WSL 中执行以下命令。输出目录为 ``demo/windows/build/wsl``，避免与 Windows 原生编译的 CMake 缓存冲突。
 
-示例支持 HPM CIA402 从站（VID ``0x0048504D``，PID ``0x00000003`` / ``0x00000004``），支持 CSV / CSP。
+.. code-block:: bash
 
-- ``motor_control -p <idx> <0|1>``：关闭或使能电机。命令仅更新 enable 变量。回调在 disable 时直接发送 Disable voltage；enable 时才按状态字依次发送 Shutdown、Switch on、Enable operation，遇到 Fault 时发送一次 Fault reset。关闭时保留速度和位置指令。
-- ``speed_control -p <idx> <value>``：设置 CSV 目标速度（0x60FF），支持有符号 32 位整数。
-- ``position_control -p <idx> <value>``：设置 CSP 绝对目标位置（0x607A），支持有符号 32 位整数。
+   sudo apt install cmake make gcc-mingw-w64-x86-64-posix
+   cmake -S demo/windows -B demo/windows/build/wsl \
+       -DCMAKE_SYSTEM_NAME=Windows \
+       -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc-posix \
+       -DCMAKE_BUILD_TYPE=Release
+   cmake --build demo/windows/build/wsl -j
+   cd demo/windows/build/wsl
+   ./cherryecat.exe --list
 
-HPMicro demo 的 ``ec_pdo_callback`` 里面负责 CIA402 的运行和停止，以及速度，位置更新。
+构建目录中会生成主站程序 ``cherryecat.exe`` 和周期测试程序 ``timer_bench.exe``。
+启用 Windows 互操作的 WSL 可以直接运行这两个程序。下文使用 PowerShell 命令，
+在 WSL 中运行时将程序名前的 ``.\`` 换成 ``./`` 即可。
 
-在使用 CSV / CSP 时，需要在 preop 模式下设置 ``0x6060`` 工作模式，8 表示 CSP，9 表示 CSV。使用 ``coe_write`` 写入。完成命令如下：
+.. _windows-adapter:
 
-CSV 示例（``0x6060 = 9``，``ethercat start`` 的模式参数为 2）：
+选择网卡
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-.. code-block:: text
+建议使用独立的有线网卡直连第一个 EtherCAT 从站，使用 Wi-Fi 或另一块网卡上网。
+主站无需配置 IP 地址，也不会修改现有 IP、路由或网卡绑定。
 
-    ethercat coe_write -p 0 6060 00 09
-    ethercat start 1000 2
-    ethercat coe_read -p 0 6061 00
-    motor_control -p 0 1
-    speed_control -p 0 100
-    ethercat pdo_read -p 0
-    speed_control -p 0 0
-    motor_control -p 0 0
-    ethercat stop
+在可执行文件所在目录列出物理以太网卡。无参数运行也只会列出网卡。
 
-读取的 ``0x6061`` 应为 ``09``。``speed_control`` 设置目标速度，不能代替 ``0x6060`` 的模式设置。
+.. code-block:: powershell
 
-CSP 示例（``0x6060 = 8``，``ethercat start`` 的模式参数为 1）：
+   .\cherryecat.exe --list
 
-.. code-block:: text
+.. warning::
 
-    ethercat coe_write -p 0 6060 00 08
-    ethercat start 1000 1
-    ethercat coe_read -p 0 6061 00
-    motor_control -p 0 1
-    position_control -p 0 1000
-    ethercat pdo_read -p 0
-    motor_control -p 0 0
-    ethercat stop
+   指定网卡后，链路就绪即自动发送 EtherCAT 报文扫描从站，无需执行 ``ethercat start``。
+   请核对网卡名称和 MAC 地址，避免选中办公网络或已有主站的总线。
+   Npcap 的接收过滤器只让本程序捕获 EtherType 为 ``0x88A4`` 的报文，无法隔离同一链路上的其他流量。
 
-读取的 ``0x6061`` 应为 ``08``。切换模式前先关闭电机并执行 ``ethercat stop``，
-回到 PREOP 后重新写入 ``0x6060``，再使用对应的模式参数启动通信。
+将以下示例中的 ``22`` 替换为目标网卡的 ``Index`` 值。
+
+.. code-block:: powershell
+
+   .\cherryecat.exe --adapter 22
+
+出现 ``CherryECAT>`` 提示符后，按照 :doc:`command` 检查主站和从站状态。
+输入 ``exit`` 可停止主站并关闭网卡捕获句柄。
+
+周期抖动测试
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+在 PowerShell 中运行以下命令，无需连接从站或打开网卡。
+
+.. code-block:: powershell
+
+   .\timer_bench.exe 1000
+
+参数为目标周期，单位为微秒，范围为 125 到 10000。程序使用与 PDO 相同的周期线程，
+测量 3000 个相邻回调间隔，输出周期绝对误差的中位数、P99、最大值，以及间隔达到目标周期
+1.5 倍的次数。以 1000 微秒为例，最后一项统计间隔大于等于 1500 微秒的次数。
+
+周期测试不涉及网卡收发和 DC 校时。实际通信时的周期及收发耗时见 :ref:`command-perf`。
+
+.. note::
+
+   Windows 无法保证硬实时。多核环境下，周期线程默认绑定到进程允许的最高编号逻辑处理器，
+   并在每个周期的最后 5000 微秒使用高精度计数器（QPC）忙等。
+   **周期不超过 5 ms 时，运行 PDO 或周期测试会持续占用约一个逻辑处理器。**
+
+可在启动程序前设置以下环境变量。示例将线程绑定到逻辑处理器 6，并将忙等窗口缩短到
+500 微秒。缩短窗口可以降低 CPU 占用，但可能增加唤醒抖动。
+
+.. code-block:: powershell
+
+   $env:CHERRYECAT_CPU = "6"
+   $env:CHERRYECAT_SPIN_US = "500"
+   .\timer_bench.exe 1000
+
+``CHERRYECAT_CPU`` 为当前处理器组中可用的逻辑处理器编号（0 到 63），
+``CHERRYECAT_SPIN_US`` 范围为 0 到 10000。仅有一个可用逻辑处理器时，
+程序使用普通线程优先级和 50 微秒忙等窗口。要恢复默认设置，在同一 PowerShell 中执行以下命令后重新启动程序。
+
+.. code-block:: powershell
+
+   Remove-Item Env:CHERRYECAT_CPU, Env:CHERRYECAT_SPIN_US

@@ -38,7 +38,8 @@ sdk_compile_options("-O2")
 
 sdk_inc(.)
 sdk_inc(inc)
-sdk_app_src(main.c)
+sdk_inc(../slave_demo)
+sdk_app_src(main.c ../slave_demo/hpm_slave_demo.c)
 # sdk_inc(iperf)
 # sdk_app_src(arch/sys_arch.c tcp_client.c utils_getopt.c ping.c iperf/iperf.c iperf/iperf_cli.c)
 
